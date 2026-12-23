@@ -117,6 +117,11 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
 		nus |= ble_uuid_cmp(&f.uuids128[i].u, &UUID_NUS.u) == 0;
 	}
 
+	/* Загрузчик узнаём и по имени: так найдётся и сборка без UUID в рекламе. */
+	if (f.name_len > 4 && memcmp(f.name + f.name_len - 4, "_DFU", 4) == 0) {
+		dfu = true;
+	}
+
 	ble_dev_t *d = NULL;
 
 	for (int i = 0; i < s_found_n; i++) {

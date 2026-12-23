@@ -65,6 +65,8 @@ int main(int argc, char **argv)
 	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MATCH);
 	assert(fw_match_dfu(&fw, "TNM6_DFU") == BOARD_MISMATCH);
 	assert(fw_match_dfu(&fw, "AdaDFU") == BOARD_UNKNOWN);
+	assert(fw_match_dfu(&fw, "MX25_DFU") == BOARD_MISMATCH);
+	assert(!strcmp(fw_dfu_model("4631_DFU"), "RAK4631") && !fw_dfu_model("AdaDFU"));
 	strcpy(fw.board, "gat562_30s");
 	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MISMATCH);
 	strcpy(fw.board, "heltec_wifi_lora32_v4");

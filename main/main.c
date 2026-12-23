@@ -115,7 +115,8 @@ static const char *dev_dot(const target_t *t)
 static void dev_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
 {
 	const uint8_t *m = dev_mac(t);
-	const char *air = t->wifi ? "ESP32-репитер" : t->ble.name[0] ? t->ble.name : "Без имени";
+	const char *model = t->wifi ? "ESP32-репитер" : t->ble.dfu ? fw_dfu_model(t->ble.name) : NULL;
+	const char *air = model ? model : t->ble.name[0] ? t->ble.name : "Без имени";
 	char key[16];
 	size_t alen = nlen;
 	bool alias = false;
@@ -192,6 +193,10 @@ static void do_scan(void)
 	int na = net_scan_ota(ap, 4), nb = ble_scan(ble, MAX_DEV - na, 8000);
 	led_set(LED_IDLE);
 	ESP_LOGI(TAG, "поиск: WiFi %d, BLE %d", na, nb);
+	for (int i = 0; i < nb; i++) {
+		ESP_LOGI(TAG, "  %s %s %d dBm", ble[i].dfu ? "[OTA]" : "[обычный]", ble[i].name,
+			 ble[i].rssi);
+	}
 	cJSON *kb = NULL;
 	int ready = 0;
 

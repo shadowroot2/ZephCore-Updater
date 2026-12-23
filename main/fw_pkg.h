@@ -25,6 +25,8 @@ typedef struct {
 const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *ctx,
 			 fw_info_t *out);
 
+/* Название платы по BLE-имени загрузчика: "4631_DFU" -> "RAK4631"; NULL, если незнакомо. */
+const char *fw_dfu_model(const char *dfu_name);
 /* Подходит ли прошивка загрузчику с таким BLE-именем (XIAO_DFU). */
 board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name);
 /* Подходит ли прошивка узлу с таким "board" в /identity. */

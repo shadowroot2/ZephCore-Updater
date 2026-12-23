@@ -18,6 +18,19 @@ static const struct { const char *board, *dfu; } NRF_BOARDS[] = {
 	{ "promicro_lr2021", "PROM_DFU" },
 };
 
+/* Все DEVICE_NAME из src/boards загрузчика OTAFIX (и TNM8 из ZephCore) */
+static const struct { const char *dfu, *model; } DFU_MODELS[] = {
+	{ "XIAO_DFU", "XIAO nRF52840" },     { "4631_DFU", "RAK4631" },
+	{ "3401_DFU", "RAK3401" },           { "RTAG_DFU", "WisMesh Tag" },
+	{ "T1KE_DFU", "T1000-E" },           { "TNM1_DFU", "ThinkNode M1" },
+	{ "TNM3_DFU", "ThinkNode M3" },      { "TNM6_DFU", "ThinkNode M6" },
+	{ "TNM8_DFU", "ThinkNode M8" },      { "LGTE_DFU", "LilyGo T-Echo" },
+	{ "T096_DFU", "Heltec T096" },       { "T114_DFU", "Heltec T114" },
+	{ "T1_DFU", "Heltec T1" },           { "WTL1_DFU", "Wio Tracker L1" },
+	{ "SCAP_DFU", "SenseCAP Solar P1" }, { "PROM_DFU", "ProMicro nRF52840" },
+	{ "MX25_DFU", "MinewSemi MX25LE01" },
+};
+
 /* CONFIG_ZEPHCORE_BOARD_NAME из zephcore/boards/esp32/<плата>/board.conf */
 static const struct { const char *board, *name; } ESP_BOARDS[] = {
 	{ "meshnology_w12", "Meshnology W12" },
@@ -226,22 +239,30 @@ const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *c
 	return "Жду файл …-OTA-….zip (nRF52) или …-update.bin (ESP32)";
 }
 
+const char *fw_dfu_model(const char *dfu_name)
+{
+	for (size_t i = 0; i < COUNT(DFU_MODELS); i++) {
+		if (strcmp(DFU_MODELS[i].dfu, dfu_name) == 0) {
+			return DFU_MODELS[i].model;
+		}
+	}
+	return NULL;
+}
+
 board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name)
 {
 	const char *want = NULL;
-	bool known = false;
 
 	for (size_t i = 0; i < COUNT(NRF_BOARDS); i++) {
 		if (strcmp(NRF_BOARDS[i].board, fw->board) == 0) {
 			want = NRF_BOARDS[i].dfu;
 		}
-		known |= strcmp(NRF_BOARDS[i].dfu, dfu_name) == 0;
 	}
 	if (want && strcmp(want, dfu_name) == 0) {
 		return BOARD_MATCH;
 	}
 	/* Загрузчик известной, но другой платы - точно чужая. */
-	return known ? BOARD_MISMATCH : BOARD_UNKNOWN;
+	return fw_dfu_model(dfu_name) ? BOARD_MISMATCH : BOARD_UNKNOWN;
 }
 
 board_match_t fw_match_identity(const fw_info_t *fw, const char *board_name)
