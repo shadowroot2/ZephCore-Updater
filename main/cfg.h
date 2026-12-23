@@ -15,6 +15,8 @@ typedef struct {
 	bool svc_set;      /* сервисы уже выбирали на странице настройки */
 	char web_pass[65];
 	char ap_pass[65];  /* сеть автономного режима */
+	bool ai;           /* ИИ-помощник включён */
+	char ai_key[200];  /* ключ Gemini API */
 	bool verified; /* эти настройки уже работали */
 } cfg_t;
 
@@ -24,6 +26,9 @@ const cfg_t *cfg(void);
 /* Сохранить новые настройки (ещё не проверенные) и стереть прошлую ошибку. */
 esp_err_t cfg_save(const cfg_t *c);
 void cfg_set_verified(void);
+/* Помощник включён, и ключ есть. */
+bool cfg_ai(void);
+esp_err_t cfg_set_ai(bool on);
 /* Стереть WiFi, токен, ID и пароль. Подписи узлов остаются. */
 esp_err_t cfg_erase(void);
 

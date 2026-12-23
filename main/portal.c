@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_app_desc.h"
 #include "esp_event.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -108,6 +109,9 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddBoolToObject(j, "tg", !cfg()->svc_set || cfg()->tg);
 	cJSON_AddBoolToObject(j, "web", !cfg()->svc_set || cfg()->web);
 	cJSON_AddBoolToObject(j, "webpass", cfg()->web_pass[0] != 0);
+	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
+	cJSON_AddBoolToObject(j, "ai", cfg()->ai);
+	cJSON_AddBoolToObject(j, "aikey", cfg()->ai_key[0] != 0);
 	cJSON_AddBoolToObject(j, "apdef", strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0);
 	cJSON_AddStringToObject(j, "err", s_err);
 	return send_json(r, j);
@@ -177,7 +181,7 @@ static const char *apply(cJSON *j)
 	cfg_t c = *cfg();
 	const char *ssid = field(j, "ssid"), *pass = field(j, "pass"), *token = field(j, "token");
 	const char *admin = field(j, "admin"), *wp = field(j, "webpass");
-	const char *ap = field(j, "appass");
+	const char *ap = field(j, "appass"), *ai = field(j, "aikey");
 	char *end;
 
 	c.tg = cJSON_IsTrue(cJSON_GetObjectItem(j, "tg"));
@@ -210,6 +214,16 @@ static const char *apply(cJSON *j)
 			return "Telegram ID - это число, узнай его у @userinfobot";
 		}
 	}
+	c.ai = cJSON_IsTrue(cJSON_GetObjectItem(j, "ai"));
+	if (c.tg && c.ai && !ai[0] && !c.ai_key[0]) {
+		return "Впиши ключ Gemini или выключи ИИ-помощника";
+	}
+	if (c.tg && c.ai && ai[0]) {
+		if (strlen(ai) < 20 || strlen(ai) >= sizeof(c.ai_key) || !ascii(ai) || strchr(ai, ' ')) {
+			return "Ключ Gemini не похож на настоящий, скопируй его целиком";
+		}
+		strlcpy(c.ai_key, ai, sizeof(c.ai_key));
+	}
 	if (c.web && wp[0]) {
 		if (strlen(wp) < 8 || strlen(wp) > 63 || !ascii(wp)) {
 			return "Пароль страницы должен быть от 8 до 63 латинских букв, цифр и знаков";
@@ -229,7 +243,7 @@ static const char *apply(cJSON *j)
 
 static esp_err_t save_post(httpd_req_t *r)
 {
-	char b[1024];
+	char b[1536];
 	int len = 0;
 
 	if (r->content_len == 0 || r->content_len >= sizeof(b)) {

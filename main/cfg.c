@@ -28,6 +28,7 @@ bool cfg_load(void)
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
+	uint8_t ai = 1; /* в 1.2.0 помощник включался самим ключом */
 	uint8_t svc = 1; /* до версии 1.1 был только бот */
 
 	s_cfg.svc_set = nvs_get_u8(h, "svc", &svc) == ESP_OK;
@@ -39,6 +40,9 @@ bool cfg_load(void)
 	if (!get_str(h, "appass", s_cfg.ap_pass, sizeof(s_cfg.ap_pass)) || !s_cfg.ap_pass[0]) {
 		strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
 	}
+	get_str(h, "aikey", s_cfg.ai_key, sizeof(s_cfg.ai_key));
+	nvs_get_u8(h, "ai", &ai);
+	s_cfg.ai = ai && s_cfg.ai_key[0];
 	nvs_get_i64(h, "admin", &s_cfg.admin);
 	get_str(h, "pass", s_cfg.pass, sizeof(s_cfg.pass));
 	nvs_get_u8(h, "verified", &v);
@@ -63,6 +67,8 @@ esp_err_t cfg_save(const cfg_t *c)
 	    (err = nvs_set_i64(h, "admin", c->admin)) == ESP_OK &&
 	    (err = nvs_set_str(h, "webpass", c->web_pass)) == ESP_OK &&
 	    (err = nvs_set_str(h, "appass", c->ap_pass)) == ESP_OK &&
+	    (err = nvs_set_str(h, "aikey", c->ai_key)) == ESP_OK &&
+	    (err = nvs_set_u8(h, "ai", c->ai)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "svc", c->tg | c->web << 1)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "verified", 0)) == ESP_OK) {
 		nvs_erase_key(h, "portal");
@@ -83,6 +89,27 @@ void cfg_set_verified(void)
 	nvs_commit(h);
 	nvs_close(h);
 	s_cfg.verified = true;
+}
+
+bool cfg_ai(void) { return s_cfg.ai && s_cfg.ai_key[0]; }
+
+esp_err_t cfg_set_ai(bool on)
+{
+	nvs_handle_t h;
+	esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+
+	if (err != ESP_OK) {
+		return err;
+	}
+	err = nvs_set_u8(h, "ai", on);
+	if (err == ESP_OK) {
+		err = nvs_commit(h);
+	}
+	nvs_close(h);
+	if (err == ESP_OK) {
+		s_cfg.ai = on;
+	}
+	return err;
 }
 
 esp_err_t cfg_erase(void)

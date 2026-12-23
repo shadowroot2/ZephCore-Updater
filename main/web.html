@@ -35,14 +35,14 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0;
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='';
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
 async function act(a,i,text){
   if(sending)return;
   const gen=S.gen;sending=true;err('');draw();
-  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err)}
+  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err);else if(a==='setup'||a==='wipe')gone='Обновлятор перешёл в настройку. Подключись к открытой сети ZephCore-Updater, страница откроется сама. Если нет, набери http://192.168.4.1'}
   catch(e){err('Связь прервалась')}
   sending=false;drawn='';await load()}
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
@@ -106,9 +106,9 @@ function draw(){
     const e=x.ready?el('button','node',x.dot+' '+x.name,()=>{sel=sel===i?-1:i;err('');draw()}):el('p','idle',x.dot+' '+x.name);
     if(x.ready)e.setAttribute('aria-pressed',sel===i);
     if(x.info)e.append(el('small','',x.info));s.append(e)});
-  if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Искать».'));
+  if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Поиск устройств».'));
   else if(!n[0].ready)s.append(el('p','mut','Чтобы прошить узел, отправь ему start ota и ищи снова.'));
-  s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Искать',()=>act('scan')));a.append(s);
+  s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Поиск устройств',()=>act('scan')));a.append(s);
   const x=n[sel];
   if(x){
     const c=card('Прошивка для '+x.name);
@@ -135,21 +135,25 @@ function draw(){
   u.append(el('p','mut','Прошивка этой платы, версия '+S.ver+(S.upd?'\n🆕 Вышла версия '+S.upd:S.checked?', последняя':'')));
   if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
-  u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u)}
+  u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u);
+  const w=card('🔧 Настройка');
+  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: светодиод загорится радугой, подключись к открытой сети ZephCore-Updater.'),
+    el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
+    el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}));a.append(w)}
 async function load(){
   try{
     const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
     const r=await fetch('/api/state',{signal:c.signal});
     if(r.status===401){clearTimeout(t);S=null;drawn='';$('app').textContent='';$('work').hidden=true;$('login').hidden=false;lost=0;return}
     const d=await r.json();clearTimeout(t);
-    if(lost>1)err('');lost=0;
+    if(lost>1){err('');gone=''}lost=0;
     if(seen==null)seen=d.resId; /* старый итог при открытии не показываем */
     if(d.resId<seen)seen=0;
     /* пока идёт работа, списков в ответе нет: держим прежние */
     S=d.busy&&S?Object.assign({},S,d):d;
     if(d.scan!=null&&d.scan!==scan){scan=d.scan;sel=-1}
     draw()
-  }catch(e){if(++lost===2)err(S&&S.local?'Связь пропала. Если обновлятор нашёл роутер, верни телефон в домашний WiFi и открой http://zephcore-updater.local':'Нет связи с обновлятором, жду…')}}
+  }catch(e){if(++lost===2)err(gone||(S&&S.local?'Связь пропала. Если обновлятор нашёл роутер, верни телефон в домашний WiFi и открой http://zephcore-updater.local':'Нет связи с обновлятором, жду…'))}}
 let going=false;
 async function loop(){
   if(!going&&up==null&&!sending&&$('login').hidden&&!document.hidden){going=true;await load();going=false}

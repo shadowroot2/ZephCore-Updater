@@ -101,6 +101,8 @@ static cJSON *message(const char *text, cJSON *kb)
 	if (t) { /* с битым UTF-8 Telegram отвергнет всё сообщение */
 		utf8_clean_text(t->valuestring);
 	}
+	/* Без карточки сайта под сообщением. */
+	cJSON_AddBoolToObject(cJSON_AddObjectToObject(b, "link_preview_options"), "is_disabled", true);
 	if (kb) {
 		cJSON_AddItemToObject(cJSON_AddObjectToObject(b, "reply_markup"),
 				      "inline_keyboard", kb);

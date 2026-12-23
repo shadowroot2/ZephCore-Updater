@@ -3,6 +3,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ai.h"
 #include "ble.h"
 #include "cfg.h"
 #include "fw_store.h"
@@ -92,7 +93,7 @@ static void set_alias(const char *arg)
 		end++;
 	}
 	if (s_scan != nodes_scan_id()) {
-		tg_send("Список узлов изменился. Нажми «Искать» и посмотри номер.", NULL);
+		tg_send("Список узлов изменился. Нажми «Поиск устройств» и посмотри номер.", NULL);
 		return;
 	}
 	/* Пустой аргумент даст i = 0 и подсказку. */
@@ -309,7 +310,7 @@ static void on_progress(int pct)
 static void send_result(const char *text)
 {
 	for (int k = 0; k < 5; k++) {
-		if (tg_send(text, row(NULL, "🔍 Искать", 's', 0))) {
+		if (tg_send(text, row(NULL, "🔍 Поиск устройств", 's', 0))) {
 			return;
 		}
 		vTaskDelay(pdMS_TO_TICKS(5000));
@@ -361,7 +362,7 @@ static void do_self_update(void)
 /* Файл скачан (или нет, тогда err): проверить и предложить следующий шаг. */
 static void file_checked(int msg, const char *err)
 {
-	char text[384];
+	char text[512];
 
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s", err);
@@ -380,9 +381,9 @@ static void file_checked(int msg, const char *err)
 		return;
 	}
 	snprintf(text, sizeof(text),
-		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь выбери узел: отправь ему start ota и нажми «Искать».",
+		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь выбери узел: отправь ему start ota и нажми «Поиск устройств».",
 		 fw->name, fw->board, (unsigned)(fw->img_size / 1024));
-	cJSON *kb = row(NULL, "🔍 Искать", 's', 0);
+	cJSON *kb = row(NULL, "🔍 Поиск устройств", 's', 0);
 
 	if (lib_ok() && !lib_has(fw->name, fw_store_size())) {
 		row(kb, "💾 Сохранить в память", 'K', 0);
@@ -673,7 +674,7 @@ static void ask_setup(void)
 		"6️⃣ Верни телефон в обычный WiFi и жди «🟢 Обновлятор на связи»\n\n"
 		"⚙️ Открыть настройку: прежние данные останутся. Без изменений вернусь сам "
 		"через 10 минут.\n\n"
-		"🗑 Стереть и открыть: удалю WiFi, токен, Telegram ID и пароль страницы. Без новой настройки "
+		"🗑 Стереть и открыть: удалю WiFi, токен, Telegram ID, пароль страницы и ключ Gemini. Без новой настройки "
 		"рядом с платой уже не вернусь.", kb);
 }
 
@@ -693,9 +694,48 @@ static void do_setup(bool erase)
 	esp_restart();
 }
 
+/* Вопрос по документации. Кнопки прежних сообщений остаются рабочими. */
+static void do_ask(const char *question)
+{
+	static char answer[9000];
+	char text[256];
+	int msg = tg_send("🧠 Читаю документацию…", NULL);
+
+	op_status(-1, "🧠 Отвечаю на вопрос в Telegram…");
+	const char *err = ai_ask(question, answer, sizeof(answer));
+
+	if (err) {
+		snprintf(text, sizeof(text), "❌ %s", err);
+	}
+	show(msg, err ? text : answer, NULL);
+}
+
+/* Состояние помощника и кнопка, которая его переключает. */
+static void show_ai(int msg)
+{
+	core_touch();
+	if (!cfg()->ai_key[0]) {
+		show(msg, "🧠 ИИ-помощник: нет ключа\n\nОтвечает на вопросы о ZephCore по документации. "
+			  "Нужен бесплатный ключ Gemini: aistudio.google.com/apikey\n\nСоздай его, "
+			  "отправь /setup, на странице настройки включи «ИИ-помощник» и впиши ключ.",
+		     row(NULL, "⚙️ К настройке", 'w', 0));
+		return;
+	}
+	const bool on = cfg_ai();
+
+	cJSON *kb = row(NULL, on ? "Выключить" : "Включить", 'i', !on);
+
+	if (on) {
+		row(kb, "🔄 Обновить документацию", 'j', 0);
+	}
+	show(msg, on ? "🧠 ИИ-помощник включён\n\nНапиши вопрос о ZephCore обычным сообщением."
+		     : "🧠 ИИ-помощник выключен\n\nКлюч сохранён, вопросы в Google не отправляются.",
+	     kb);
+}
+
 static void on_text(const char *t)
 {
-	char text[1536];
+	char text[2048];
 
 	if (strcmp(t, "/scan") == 0) {
 		do_scan();
@@ -707,6 +747,10 @@ static void on_text(const char *t)
 		ask_setup();
 	} else if (strcmp(t, "/name") == 0 || strncmp(t, "/name ", 6) == 0) {
 		set_alias(t + 5);
+	} else if (strcmp(t, "/ai") == 0) {
+		show_ai(0);
+	} else if (t[0] != '/' && cfg_ai()) {
+		do_ask(t);
 	} else {
 		const fw_info_t *fw = fw_store_get();
 		char web[96] = "выключена, включить: /setup";
@@ -719,7 +763,7 @@ static void on_text(const char *t)
 			 "Обновляю узлы ZephCore по воздуху\n\n"
 			 "Как обновить узел:\n"
 			 "1️⃣ Отправь узлу start ota\n"
-			 "2️⃣ Нажми «Искать» и выбери узел\n"
+			 "2️⃣ Нажми «Поиск устройств» и выбери узел\n"
 			 "3️⃣ Возьми прошивку из памяти, из релиза или пришли файл:\n"
 			 "      • nRF52: …-OTA-….zip\n"
 			 "      • ESP32-репитер: …-update.bin\n\n"
@@ -728,14 +772,17 @@ static void on_text(const char *t)
 			 "🔧 Сменить WiFi, бота или пароль: /setup\n"
 			 "💾 Прошивки в памяти: /files\n"
 			 "⬆️ Обновить сам обновлятор: /update\n\n"
+			 "🧠 %s\n\n"
 			 "⚠️ Узлам на nRF52 нужен загрузчик OTAFIX. Со штатным обновление "
 			 "по воздуху может не сработать. Поставь его заранее по USB, "
 			 "строго для своей платы.\n\n"
 			 "🌐 Веб-страница: %s\n"
 			 "📦 Файл: %s\n"
 			 "⚙️ Версия: %s",
+			 cfg_ai() ? "Вопрос о ZephCore напиши обычным сообщением, отвечу по документации"
+				  : "ИИ-помощник выключен, включить: /ai",
 			 web, fw ? fw->name : "ещё не выбран", esp_app_get_description()->version);
-		cJSON *kb = row(NULL, "🔍 Искать", 's', 0);
+		cJSON *kb = row(NULL, "🔍 Поиск устройств", 's', 0);
 
 		link_row(kb, "🧰 Загрузчики OTAFIX", OTAFIX_URL);
 		link_row(kb, "🧰 Загрузчик для ThinkNode M8", OTAFIX_M8_URL);
@@ -775,6 +822,17 @@ static void on_callback(cJSON *cb)
 		return;
 	} else if (act == 'g') {
 		do_self_release();
+	} else if (act == 'w') {
+		ask_setup();
+	} else if (act == 'j') {
+		core_touch();
+		ai_refresh();
+		tg_send("🔄 Перечитаю документацию с GitHub при следующем вопросе", NULL);
+	} else if (act == 'i') {
+		if (cfg_set_ai(i == 1) != ESP_OK) {
+			tg_send("❌ Не сохранилось", NULL);
+		}
+		show_ai(0);
 	} else if (act == 'u') {
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
@@ -890,9 +948,10 @@ static void button_task(void *arg)
 static void set_commands(void)
 {
 	static const struct { const char *cmd, *text; } CMDS[] = {
-		{ "scan", "🔍 Искать узлы и обновить" },
+		{ "scan", "🔍 Поиск устройств и обновление" },
 		{ "name", "🏷 Подписать узел: /name 2 Репитер балкон" },
 		{ "files", "💾 Прошивки в памяти" },
+		{ "ai", "🧠 ИИ-помощник: включить или выключить" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
 		{ "start", "📡 Справка" },
@@ -1110,15 +1169,17 @@ static void bot_task(void *arg)
 			cfg_set_verified();
 			mark_valid();
 			const char *ver = esp_app_get_description()->version;
-			char hi[192], web[96];
-
-			snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, версия %s", ver);
+			char hi[384], web[96];
+			int n = snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, версия %s", ver);
 
 			if (cfg()->web) {
 				web_address(web, sizeof(web));
-				snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, версия %s\n🌐 %s", ver, web);
+				n += snprintf(hi + n, sizeof(hi) - n, "\n🌐 %s", web);
 			}
-			tg_send(hi, row(NULL, "🔍 Искать", 's', 0));
+			if (cfg_ai()) {
+				snprintf(hi + n, sizeof(hi) - n, "\n\n🧠 ИИ-агент включён, задавайте вопросы о ZephCore");
+			}
+			tg_send(hi, row(NULL, "🔍 Поиск устройств", 's', 0));
 			set_commands();
 		}
 		cJSON *u = cJSON_DetachItemFromArray(res, 0);

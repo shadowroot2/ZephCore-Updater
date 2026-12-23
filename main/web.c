@@ -22,6 +22,7 @@
 #include "lib.h"
 #include "mdns.h"
 #include "nodes.h"
+#include "portal.h"
 #include "release.h"
 #include "tg.h"
 
@@ -192,6 +193,18 @@ static void job_task(void *arg)
 		snprintf(out, sizeof(out), "⬇️ Обновляю себя до версии %s…", self_new());
 		report(out);
 		restart = core_self_release() == NULL;
+	} else if (strcmp(s_job.act, "setup") == 0 || strcmp(s_job.act, "wipe") == 0) {
+		const bool wipe = s_job.act[0] == 'w';
+
+		restart = !wipe || cfg_erase() == ESP_OK;
+		if (restart && !wipe) {
+			cfg_request_portal("");
+		}
+		led_set(restart ? LED_SETUP : LED_ERROR);
+		snprintf(out, sizeof(out), "%s", !restart ? "❌ Не получилось стереть настройки"
+			 : wipe ? "🗑 Настройки стёрты. Подключись к сети " PORTAL_SSID " и настрой плату заново"
+				: "⚙️ Открываю настройку. Подключись к сети " PORTAL_SSID);
+		op_result(restart, out);
 	} else if (strcmp(s_job.act, "self") == 0) {
 		restart = core_self_update() == NULL;
 	} else {
@@ -483,6 +496,9 @@ static const char *check_job(const char *act, int i, const char *text)
 	}
 	if (strcmp(act, "home") == 0) {
 		return net_local() ? NULL : "Обновлятор уже в сети роутера";
+	}
+	if (strcmp(act, "setup") == 0 || strcmp(act, "wipe") == 0) {
+		return NULL;
 	}
 	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 ||
 	    strcmp(act, "check") == 0) {

@@ -26,7 +26,7 @@ a{color:var(--acc);font-weight:600}
 .by{margin:0 0 12px}
 #msg{margin:0 0 14px;color:var(--err);font-weight:600}
 </style></head><body><main>
-<h1>📡 Обновлятор ZephCore</h1><small class="by">by Shadow</small><p>Подключи его к домашнему WiFi и выбери, как им управлять.</p>
+<h1>📡 Обновлятор ZephCore</h1><small class="by">by Shadow<span id="ver"></span></small><p>Подключи его к домашнему WiFi и выбери, как им управлять.</p>
 <div id="msg" role="alert"></div>
 <form id="f">
 <section><h2>WiFi</h2>
@@ -37,17 +37,21 @@ a{color:var(--acc);font-weight:600}
 <small>Только 2,4 ГГц: сети 5 ГГц плата не видит.</small></section>
 <section><h2>Управление</h2>
 <label class="svc"><input type="checkbox" id="tg" checked><span>🤖 Telegram-бот<small>Работает откуда угодно</small></span></label>
+<label class="svc" id="lai"><input type="checkbox" id="ai"><span>🧠 ИИ-помощник<small>Бот отвечает на вопросы о ZephCore, нужен ключ Gemini</small></span></label>
 <label class="svc"><input type="checkbox" id="web" checked><span>🌐 Веб-страница<small>В домашней сети, а в поле через свою точку доступа</small></span></label></section>
 <section id="stg"><h2>🤖 Telegram-бот</h2>
 <label for="token">Токен бота</label><input id="token" autocomplete="off" autocapitalize="none" autocorrect="off" placeholder="1234567890:AA…">
 <small>Создай отдельного бота у <a href="tg://resolve?domain=BotFather">@BotFather</a> и отправь ему /start.</small>
 <label for="admin">Твой Telegram ID</label><input id="admin" inputmode="numeric" pattern="[0-9]+" required>
 <small>Число, его покажет <a href="tg://resolve?domain=userinfobot">@userinfobot</a>. Других людей бот не слушает.</small></section>
+<section id="sai" hidden><h2>🧠 ИИ-помощник</h2>
+<label for="aikey">Ключ Gemini</label><input id="aikey" autocomplete="off" autocapitalize="none" autocorrect="off" placeholder="скопируй из Google AI Studio">
+<small>Бесплатный ключ создай заранее: aistudio.google.com/apikey. Google может использовать вопросы для улучшения своих продуктов.</small></section>
 <section id="sweb"><h2>🌐 Веб-страница</h2>
 <label for="webpass">Придумай пароль для входа</label><input id="webpass" type="password" autocomplete="new-password" autocapitalize="none" minlength="8" maxlength="63">
 <label class="show"><input type="checkbox" id="eye2">Показать пароль</label>
 <small>От 8 латинских букв, цифр и знаков. Не ставь пароль, который используешь в другом месте: страница без шифрования.</small>
-<small>Дома: http://zephcore-updater.local</small>
+<small>Дома: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></small>
 <label for="appass">Пароль сети ZephCore-Standalone</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
 <small>Она появится, если роутера нет минуту. Адрес в ней: http://192.168.4.1. Пусто: оставить как есть, сначала это zephcore.</small></section>
 <button class="go" id="go">Сохранить и подключиться</button>
@@ -59,16 +63,19 @@ function svc(e){
   /* Последний включённый сервис выключить нельзя. */
   if(!$('tg').checked&&!$('web').checked){(e?e.target:$('tg')).checked=true;msg('Один из сервисов должен быть включён')}else msg('');
   $('stg').hidden=!$('tg').checked;$('admin').disabled=!$('tg').checked;
+  $('lai').hidden=!$('tg').checked;$('sai').hidden=!$('tg').checked||!$('ai').checked;
   $('sweb').hidden=!$('web').checked;$('webpass').disabled=$('appass').disabled=!$('web').checked}
-$('tg').onchange=$('web').onchange=svc;
+$('tg').onchange=$('web').onchange=$('ai').onchange=svc;
 $('eye2').onchange=function(){$('webpass').type=this.checked?'text':'password'};
 fetch('/info').then(function(r){return r.json()}).then(function(d){
   saved=d.ssid;$('ssid').value=d.ssid;$('admin').value=d.admin;
   if(d.ssid)$('pass').placeholder='не менять';
   if(d.token)$('token').placeholder='не менять';
+  $('ver').textContent=' · версия '+d.ver;
+  if(d.aikey)$('aikey').placeholder='не менять';
   if(d.webpass)$('webpass').placeholder='не менять';
   if(!d.apdef)$('appass').placeholder='не менять';
-  $('tg').checked=d.tg;$('web').checked=d.web;svc();
+  $('tg').checked=d.tg;$('web').checked=d.web;$('ai').checked=d.ai;svc();
   if(d.err)msg(d.err)}).catch(function(){});
 setInterval(function(){if(!document.hidden)fetch('/info').catch(function(){})},60000);
 $('ssid').oninput=function(){open=false;$('pass').placeholder=this.value===saved&&saved?'не менять':''};
@@ -88,9 +95,9 @@ $('scan').onclick=function(){
   .then(function(){b.disabled=false;b.textContent='🔍 Найти сети'})};
 $('f').onsubmit=function(e){
   e.preventDefault();var g=$('go');g.disabled=true;g.textContent='Сохраняю…';msg('');
-  fetch('/save',{method:'POST',body:JSON.stringify({ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value})})
+  fetch('/save',{method:'POST',body:JSON.stringify({ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value})})
   .then(function(r){return r.json()}).then(function(d){
     if(d.err)throw d.err;
-    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <b>http://zephcore-updater.local</b></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater. Подключись к ней, и страница покажет причину.</p>'
+    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater. Подключись к ней, и страница покажет причину.</p>'
   }).catch(function(x){msg(typeof x==='string'?x:'Связь прервалась, попробуй ещё раз');g.disabled=false;g.textContent='Сохранить и подключиться'})};
 </script></body></html>
