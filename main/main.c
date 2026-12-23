@@ -5,6 +5,7 @@
 
 #include "ble.h"
 #include "fw_store.h"
+#include "led.h"
 #include "net.h"
 #include "secrets.h"
 #include "tg.h"
@@ -187,7 +188,10 @@ static void do_scan(void)
 	net_ap_t ap[4];
 	const fw_info_t *fw = fw_store_get();
 	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
+	led_set(LED_SCAN);
 	int na = net_scan_ota(ap, 4), nb = ble_scan(ble, MAX_DEV - na, 8000);
+	led_set(LED_IDLE);
+	ESP_LOGI(TAG, "поиск: WiFi %d, BLE %d", na, nb);
 	cJSON *kb = NULL;
 	int ready = 0;
 
@@ -304,6 +308,7 @@ static void do_flash(int i)
 		tg_send("Файл не подходит этому узлу", NULL);
 		return;
 	}
+	led_set(LED_FLASH);
 	s_nonce = esp_random(); /* второе нажатие той же кнопки не сработает */
 	if (t.wifi) {
 		tg_send("⏳ Ухожу на точку узла. Минуту-другую меня не будет на связи.", NULL);
@@ -314,6 +319,8 @@ static void do_flash(int i)
 		s_progress_at = esp_timer_get_time();
 		err = ble_dfu_flash(&t.ble, on_progress);
 	}
+	led_set(err ? LED_ERROR : LED_OK);
+	ESP_LOGI(TAG, "заливка: %s", err ? err : "успех");
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s%s%s\n\n%s", node, node[0] ? ": " : "", err,
 			 t.wifi ? "Точка узла осталась открытой: повтори или отправь stop ota."
@@ -337,7 +344,11 @@ static void do_leave(int i)
 	if (s_dev[i].wifi) {
 		return;
 	}
+	led_set(LED_FLASH);
 	const char *err = ble_dfu_leave(&s_dev[i].ble);
+
+	led_set(err ? LED_ERROR : LED_OK);
+	ESP_LOGI(TAG, "возврат: %s", err ? err : "успех");
 
 	tg_send(err ? err : "↩️ Отправил сброс. Если заливка не начиналась, узел вернётся на "
 			    "старой прошивке.", NULL);
@@ -350,7 +361,10 @@ static void do_self_update(void)
 	if (!fw || fw->kind != FW_SELF) {
 		return;
 	}
+	led_set(LED_FLASH);
 	const char *err = fw_store_self_update();
+
+	led_set(err ? LED_ERROR : LED_OK);
 
 	tg_send(err ? err : "Обновился, перезагружаюсь. Если новая версия не выйдет на связь, "
 			    "вернусь на старую.", NULL);
@@ -375,11 +389,14 @@ static void on_document(cJSON *doc)
 	}
 	s_nonce = esp_random();
 	int msg = tg_send("⬇️ Скачиваю…", NULL);
+	led_set(LED_DOWNLOAD);
 	const char *err = tg_download(id, (uint32_t)size->valuedouble);
 
 	if (!err) {
 		err = fw_store_finish(name);
 	}
+	led_set(err ? LED_ERROR : LED_OK);
+	ESP_LOGI(TAG, "файл %s: %s", name, err ? err : "принят");
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s", err);
 		tg_edit(msg, text, NULL);
@@ -484,7 +501,7 @@ static bool from_admin(cJSON *obj)
 static void bot_task(void *arg)
 {
 	int64_t offset = 0, last_ok = esp_timer_get_time();
-	bool greeted = false;
+	bool greeted = false, offline = true;
 
 	for (;;) {
 		cJSON *b = cJSON_CreateObject(), *root;
@@ -495,6 +512,8 @@ static void bot_task(void *arg)
 		cJSON *res = tg_call("getUpdates", b, 40000, &root);
 
 		if (!res) {
+			offline = true;
+			led_set(LED_CONNECTING);
 			/* Свежая прошивка без связи: перезагрузка вернёт прежнюю. */
 			if (esp_timer_get_time() - last_ok > OFFLINE_US) {
 				ESP_LOGE(TAG, "нет Telegram 15 минут, перезагрузка");
@@ -502,6 +521,10 @@ static void bot_task(void *arg)
 			}
 			vTaskDelay(pdMS_TO_TICKS(5000));
 			continue;
+		}
+		if (offline) {
+			offline = false;
+			led_set(LED_IDLE);
 		}
 		if (!greeted) {
 			greeted = true;
@@ -553,6 +576,7 @@ void app_main(void)
 	}
 	ESP_ERROR_CHECK(err);
 	ESP_ERROR_CHECK(fw_store_init());
+	led_init();
 	s_nonce = esp_random();
 	ESP_ERROR_CHECK(net_init());
 	ble_init();

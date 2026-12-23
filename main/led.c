@@ -1,0 +1,100 @@
+#include "led.h"
+
+#include <stdint.h>
+
+#include "esp_log.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
+#include "led_strip.h"
+
+/* У ESP32-S3-DevKitC-1 светодиод на GPIO48 (v1.0) или GPIO38 (v1.1), у клонов тоже
+ * по-разному. Оба вывода больше ничем не заняты, поэтому сигнал идёт на оба. */
+static const int PINS[] = { 48, 38 };
+#define NPINS (sizeof(PINS) / sizeof(PINS[0]))
+#define MAX_LEVEL 40 /* из 255: на полной яркости WS2812 слепит */
+
+static led_strip_handle_t s_led[NPINS];
+static volatile led_mode_t s_mode = LED_CONNECTING;
+static volatile int64_t s_since;
+
+void led_set(led_mode_t mode)
+{
+	s_since = esp_timer_get_time();
+	s_mode = mode;
+}
+
+/* Треугольник 0..MAX_LEVEL..0 */
+static int breathe(uint32_t ms, uint32_t period)
+{
+	uint32_t p = ms % period, half = period / 2;
+
+	return (p < half ? p : period - p) * MAX_LEVEL / half;
+}
+
+static void led_task(void *arg)
+{
+	int lr = -1, lg = -1, lb = -1;
+
+	for (;;) {
+		uint32_t ms = (uint32_t)((esp_timer_get_time() - s_since) / 1000);
+		int r = 0, g = 0, b = 0, v;
+
+		switch (s_mode) {
+		case LED_CONNECTING:
+			r = g = ms % 1000 < 500 ? MAX_LEVEL / 2 : 0;
+			break;
+		case LED_IDLE:
+			g = ms % 3000 < 80 ? MAX_LEVEL / 3 : 0;
+			break;
+		case LED_DOWNLOAD:
+			g = b = breathe(ms, 1200) / 2;
+			break;
+		case LED_SCAN:
+			b = breathe(ms, 1600);
+			break;
+		case LED_FLASH:
+			v = ms % 400 < 200 ? MAX_LEVEL : MAX_LEVEL / 8;
+			r = v / 2;
+			b = v;
+			break;
+		case LED_OK:
+			g = MAX_LEVEL;
+			break;
+		case LED_ERROR:
+			r = MAX_LEVEL;
+			break;
+		}
+		if ((s_mode == LED_OK || s_mode == LED_ERROR) && ms > 10000) {
+			led_set(LED_IDLE);
+		}
+		if (r != lr || g != lg || b != lb) {
+			for (size_t i = 0; i < NPINS; i++) {
+				if (s_led[i]) {
+					led_strip_set_pixel(s_led[i], 0, r, g, b);
+					led_strip_refresh(s_led[i]);
+				}
+			}
+			lr = r, lg = g, lb = b;
+		}
+		vTaskDelay(pdMS_TO_TICKS(20));
+	}
+}
+
+void led_init(void)
+{
+	for (size_t i = 0; i < NPINS; i++) {
+		led_strip_config_t sc = {
+			.strip_gpio_num = PINS[i], .max_leds = 1, .led_model = LED_MODEL_WS2812,
+		};
+		led_strip_rmt_config_t rc = { .resolution_hz = 10 * 1000 * 1000 };
+
+		/* Без индикации работать можно, поэтому ошибка не фатальна. */
+		if (led_strip_new_rmt_device(&sc, &rc, &s_led[i]) != ESP_OK) {
+			s_led[i] = NULL;
+			ESP_LOGW("led", "GPIO%d не завёлся", PINS[i]);
+		}
+	}
+	led_set(LED_CONNECTING);
+	xTaskCreate(led_task, "led", 3072, NULL, 3, NULL);
+}
