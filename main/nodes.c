@@ -43,7 +43,7 @@ static void set_status(op_who_t who, int pct, const char *text)
 	s_st.who = who;
 	s_st.pct = pct;
 	snprintf(s_st.text, sizeof(s_st.text), "%s", text);
-	utf8_clean(s_st.text);
+	utf8_clean_text(s_st.text);
 	xSemaphoreGive(s_mx);
 }
 
@@ -65,6 +65,7 @@ void op_result(bool ok, const char *text)
 	s_st.res_ok = ok;
 	s_st.res_id++;
 	snprintf(s_st.res, sizeof(s_st.res), "%s", text);
+	utf8_clean_text(s_st.res);
 	xSemaphoreGive(s_mx);
 }
 
@@ -114,16 +115,20 @@ static void mac_key(const target_t *t, char out[16])
 	snprintf(out, 16, "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
-/* Имена приходят из эфира. Битый UTF-8 Telegram не примет вместе со всем сообщением. */
-void utf8_clean(char *s)
+static void clean(char *s, bool newline)
 {
 	for (uint8_t *p = (uint8_t *)s; *p;) {
 		int n = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 : (*p & 0xF0) == 0xE0 ? 3
 			: (*p & 0xF8) == 0xF0 ? 4 : 0;
-		bool ok = n && !(n == 1 && *p < 0x20);
+		bool ok = n && (*p >= 0x20 || (newline && *p == '\n'));
 
 		for (int i = 1; ok && i < n; i++) {
 			ok = (p[i] & 0xC0) == 0x80;
+		}
+		if (ok && n > 1) { /* лишняя длина, суррогаты и коды больше U+10FFFF */
+			ok = *p > 0xC1 && *p < 0xF5 && !(*p == 0xE0 && p[1] < 0xA0) &&
+			     !(*p == 0xED && p[1] > 0x9F) && !(*p == 0xF0 && p[1] < 0x90) &&
+			     !(*p == 0xF4 && p[1] > 0x8F);
 		}
 		if (!ok) {
 			*p = '?';
@@ -132,6 +137,10 @@ void utf8_clean(char *s)
 		p += n;
 	}
 }
+
+/* Имена приходят из эфира. Битый UTF-8 Telegram не примет вместе со всем сообщением. */
+void utf8_clean(char *s) { clean(s, false); }
+void utf8_clean_text(char *s) { clean(s, true); }
 
 static const char *signal_dot(int rssi)
 {
@@ -267,7 +276,7 @@ const char *core_file_done(const char *name, const char *err)
 	led_set(err ? LED_ERROR : LED_OK);
 	core_touch();
 	ESP_LOGI(TAG, "файл %s: %s", name, err ? err : "принят");
-	snprintf(res, sizeof(res), "%s %s%s%s", err ? "❌" : "✅ Файл проверен:", name,
+	snprintf(res, sizeof(res), "%s %.95s%s%s", err ? "❌" : "✅ Файл проверен:", name,
 		 err ? ": " : "", err ? err : "");
 	utf8_clean(res);
 	op_result(!err, res);

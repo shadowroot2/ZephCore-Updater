@@ -63,6 +63,10 @@ static const char *get_release(const char *url, cJSON **out)
 	}
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
 
+	if (!c) {
+		heap_caps_free(resp);
+		return "Не хватило памяти";
+	}
 	esp_http_client_set_header(c, "Accept", "application/vnd.github+json");
 	if (esp_http_client_open(c, 0) != ESP_OK || esp_http_client_fetch_headers(c) < 0) {
 		err = "Нет связи с GitHub";

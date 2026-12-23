@@ -214,6 +214,9 @@ const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *c
 	const char *err;
 
 	memset(out, 0, sizeof(*out));
+	if (strlen(name) >= sizeof(out->name)) { /* обрезанное имя потеряло бы расширение */
+		return "Слишком длинное имя файла";
+	}
 	snprintf(out->name, sizeof(out->name), "%s", name);
 	snprintf(out->board, sizeof(out->board), "%.*s", (int)strcspn(name, "-"), name);
 

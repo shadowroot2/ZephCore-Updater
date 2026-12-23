@@ -1,6 +1,7 @@
 #include "tg.h"
 #include "dl.h"
 #include "cfg.h"
+#include "nodes.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -20,7 +21,9 @@ int tg_last_status(void) { return s_status; }
 bool tg_online(void) { return s_online; }
 void tg_set_online(bool on) { s_online = on; }
 
-#define RESP_MAX (64 * 1024)
+/* Русская буква приходит шестью байтами, и длинное сообщение с цитатой занимает десятки КБ.
+ * Не поместится - не разберём и застрянем на нём навсегда. */
+#define RESP_MAX (192 * 1024)
 
 /* Зовут две задачи сразу (бот ждёт сообщений, веб шлёт отчёт), поэтому буфер свой у
  * каждого вызова. URL содержат токен: в лог их не пишем. */
@@ -50,6 +53,11 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
 	int len = strlen(payload);
 
+	if (!c) {
+		free(payload);
+		free(resp);
+		return NULL;
+	}
 	esp_http_client_set_header(c, "Content-Type", "application/json");
 	if (esp_http_client_open(c, len) == ESP_OK &&
 	    esp_http_client_write(c, payload, len) == len &&
@@ -88,7 +96,11 @@ static cJSON *message(const char *text, cJSON *kb)
 	cJSON *b = cJSON_CreateObject();
 
 	cJSON_AddNumberToObject(b, "chat_id", (double)cfg()->admin);
-	cJSON_AddStringToObject(b, "text", text);
+	cJSON *t = cJSON_AddStringToObject(b, "text", text);
+
+	if (t) { /* с битым UTF-8 Telegram отвергнет всё сообщение */
+		utf8_clean_text(t->valuestring);
+	}
 	if (kb) {
 		cJSON_AddItemToObject(cJSON_AddObjectToObject(b, "reply_markup"),
 				      "inline_keyboard", kb);

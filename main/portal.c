@@ -23,6 +23,7 @@ static const char *TAG = "portal";
 extern const char page_start[] asm("_binary_portal_html_start");
 static const char *s_err;
 static SemaphoreHandle_t s_saved;
+static volatile TickType_t s_seen; /* когда страницей пользовались */
 
 /* На любой DNS-запрос отвечаем своим адресом: телефон сам откроет страницу. */
 static void dns_task(void *arg)
@@ -74,6 +75,7 @@ static esp_err_t send_json(httpd_req_t *r, cJSON *j)
 {
 	char *s = cJSON_PrintUnformatted(j);
 
+	s_seen = xTaskGetTickCount();
 	cJSON_Delete(j);
 	httpd_resp_set_type(r, "application/json");
 	httpd_resp_set_hdr(r, "Cache-Control", "no-store");
@@ -303,7 +305,14 @@ void portal_run(const char *err, bool timed)
 	ESP_LOGI(TAG, "настройка: сеть %s, http://192.168.4.1 (%s)", PORTAL_SSID,
 		 err[0] ? err : "ошибок нет");
 
-	if (xSemaphoreTake(s_saved, timed ? pdMS_TO_TICKS(TIMEOUT_MS) : portMAX_DELAY)) {
+	/* Открытая страница раз в минуту спрашивает /info: пока её заполняют, не закрываемся. */
+	bool saved;
+
+	s_seen = xTaskGetTickCount();
+	do {
+		saved = xSemaphoreTake(s_saved, pdMS_TO_TICKS(1000));
+	} while (!saved && (!timed || xTaskGetTickCount() - s_seen < pdMS_TO_TICKS(TIMEOUT_MS)));
+	if (saved) {
 		/* Иначе перезагрузка свежей версии откатила бы её на прежнюю. */
 		esp_ota_mark_app_valid_cancel_rollback();
 		ESP_LOGI(TAG, "настройки сохранены");

@@ -57,6 +57,9 @@ static void connect_to(const char *ssid, const char *pass, const uint8_t *bssid)
 
 	/* SSID в 32 байта занимает поле целиком, без нуля в конце. */
 	memcpy(c.sta.ssid, ssid, strnlen(ssid, sizeof(c.sta.ssid)));
+	/* Точек с одним именем бывает несколько: берём самую сильную, а не первую. */
+	c.sta.scan_method = WIFI_ALL_CHANNEL_SCAN;
+	c.sta.sort_method = WIFI_CONNECT_AP_BY_SIGNAL;
 	strlcpy((char *)c.sta.password, pass, sizeof(c.sta.password));
 	c.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
 	if (bssid) {
@@ -91,15 +94,41 @@ bool net_wait(uint32_t ms)
 	return xEventGroupWaitBits(s_ev, EV_IP, pdFALSE, pdFALSE, pdMS_TO_TICKS(ms)) & EV_IP;
 }
 
+/* Перестать искать сеть: в автономном режиме поиск сбивал бы свою точку с канала. */
+static void sta_off(void)
+{
+	s_reconnect = false;
+	xEventGroupClearBits(s_ev, EV_DOWN);
+	if (esp_wifi_disconnect() == ESP_OK && (xEventGroupGetBits(s_ev) & EV_IP)) {
+		xEventGroupWaitBits(s_ev, EV_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(3000));
+	}
+	xEventGroupClearBits(s_ev, EV_IP | EV_DOWN);
+}
+
 int net_scan_ota(net_ap_t *out, int max)
 {
 	wifi_scan_config_t sc = { .ssid = (uint8_t *)OTA_SSID };
 	wifi_ap_record_t rec[8];
 	uint16_t n = 8;
+	/* Пока плата подключается к роутеру, поиск запрещён: подключение ставим на паузу. */
+	const bool paused = !s_local && !net_wait(0);
+	esp_err_t err = ESP_FAIL;
 
-	if (esp_wifi_scan_start(&sc, true) != ESP_OK ||
-	    esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) {
-		return 0;
+	if (paused) {
+		sta_off();
+	}
+	for (int k = 0; k < 5 && err != ESP_OK; k++) {
+		if (k) {
+			vTaskDelay(pdMS_TO_TICKS(200));
+		}
+		err = esp_wifi_scan_start(&sc, true);
+	}
+	if (err != ESP_OK || esp_wifi_scan_get_ap_records(&n, rec) != ESP_OK) {
+		ESP_LOGW(TAG, "поиск точек узлов: %s", esp_err_to_name(err));
+		n = 0;
+	}
+	if (paused) {
+		connect_to(cfg()->ssid, cfg()->pass, NULL);
 	}
 	n = n > max ? max : n;
 	for (int i = 0; i < n; i++) {
@@ -113,17 +142,6 @@ bool net_join_ota(const uint8_t bssid[6])
 {
 	connect_to(OTA_SSID, "", bssid);
 	return net_wait(30000);
-}
-
-/* Перестать искать сеть: в автономном режиме поиск сбивал бы свою точку с канала. */
-static void sta_off(void)
-{
-	s_reconnect = false;
-	xEventGroupClearBits(s_ev, EV_DOWN);
-	if (esp_wifi_disconnect() == ESP_OK && (xEventGroupGetBits(s_ev) & EV_IP)) {
-		xEventGroupWaitBits(s_ev, EV_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(3000));
-	}
-	xEventGroupClearBits(s_ev, EV_IP | EV_DOWN);
 }
 
 bool net_local(void) { return s_local; }

@@ -99,6 +99,14 @@ int main(int argc, char **argv)
 	strcpy(fw.board, "heltec_wifi_lora32_v4");
 	assert(fw_match_identity(&fw, "Heltec V4") == BOARD_MATCH);
 	assert(fw_match_identity(&fw, "Heltec V4.3") == BOARD_MISMATCH);
+	char big[120];
+
+	memset(big, 'a', sizeof(big));
+	strcpy(big + 95 - 4, ".zip"); /* 95 байт помещается, дальше отказ до чтения файла */
+	assert(strcmp(fw_pkg_parse(big, 0, NULL, NULL, &fw), "Слишком длинное имя файла"));
+	strcpy(big + 95 - 4, "a.zip");
+	assert(!strcmp(fw_pkg_parse(big, 0, NULL, NULL, &fw), "Слишком длинное имя файла"));
+	assert(fw.kind == FW_NONE);
 	puts("все проверки прошли");
 	return 0;
 }

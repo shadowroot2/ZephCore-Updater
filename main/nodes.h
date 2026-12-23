@@ -78,3 +78,4 @@ const char *core_self_release(void);
 
 /* Битый UTF-8 из эфира заменить на "?". */
 void utf8_clean(char *s);
+void utf8_clean_text(char *s); /* то же, но переводы строк остаются */

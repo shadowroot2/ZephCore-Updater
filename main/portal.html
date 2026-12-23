@@ -70,6 +70,7 @@ fetch('/info').then(function(r){return r.json()}).then(function(d){
   if(!d.apdef)$('appass').placeholder='не менять';
   $('tg').checked=d.tg;$('web').checked=d.web;svc();
   if(d.err)msg(d.err)}).catch(function(){});
+setInterval(function(){if(!document.hidden)fetch('/info').catch(function(){})},60000);
 $('ssid').oninput=function(){open=false;$('pass').placeholder=this.value===saved&&saved?'не менять':''};
 $('eye').onchange=function(){$('pass').type=this.checked?'text':'password'};
 $('scan').onclick=function(){

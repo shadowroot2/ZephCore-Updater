@@ -134,10 +134,19 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
 	}
 	if (!d) {
 		/* Имя компаньона приходит отдельно, в scan response: запись уже есть. */
-		if ((!dfu && !nus) || s_found_n >= s_found_max) {
+		if (!dfu && !nus) {
 			return 0;
 		}
-		d = &s_found[s_found_n++];
+		if (s_found_n < s_found_max) {
+			d = &s_found[s_found_n++];
+		}
+		/* Список полон: узел в OTA важнее обычного, иначе в людном месте его не увидим. */
+		for (int i = 0; !d && dfu && i < s_found_n; i++) {
+			d = s_found[i].dfu ? NULL : &s_found[i];
+		}
+		if (!d) {
+			return 0;
+		}
 		memset(d, 0, sizeof(*d));
 		memcpy(d->addr, ev->disc.addr.val, 6);
 		d->addr_type = ev->disc.addr.type;

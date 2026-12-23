@@ -19,6 +19,9 @@ static const char *check_identity(char *node, size_t node_len)
 	esp_http_client_config_t cfg = { .url = BASE "/identity", .timeout_ms = 10000 };
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
 
+	if (!c) {
+		return "Не хватило памяти";
+	}
 	if (esp_http_client_open(c, 0) == ESP_OK) {
 		esp_http_client_fetch_headers(c);
 		int n = esp_http_client_read_response(c, body, sizeof(body) - 1);
@@ -52,6 +55,9 @@ static const char *upload(void)
 	};
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
 
+	if (!c) {
+		return "Не хватило памяти";
+	}
 	esp_http_client_set_header(c, "Content-Type", "application/octet-stream");
 	if (esp_http_client_open(c, size) != ESP_OK) {
 		err = "Не открылось соединение для заливки";

@@ -21,6 +21,9 @@ static const char *dl_once(const char *url, uint32_t size)
 	}
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
 
+	if (!c) {
+		return "Не хватило памяти";
+	}
 	for (int hop = 0;; hop++) {
 		if (esp_http_client_open(c, 0) != ESP_OK || esp_http_client_fetch_headers(c) < 0) {
 			err = "Нет связи с сервером";

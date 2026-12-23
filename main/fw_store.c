@@ -77,7 +77,12 @@ const char *fw_store_self_update(void)
 	esp_ota_handle_t h;
 	esp_app_desc_t desc;
 
-	if (!slot || esp_ota_begin(slot, s_info.img_size, &h) != ESP_OK) {
+	esp_err_t e = slot ? esp_ota_begin(slot, s_info.img_size, &h) : ESP_FAIL;
+
+	if (e == ESP_ERR_OTA_ROLLBACK_INVALID_STATE) {
+		return "Нынешняя версия ещё не проверена. Повтори через минуту";
+	}
+	if (e != ESP_OK) {
 		return "Не могу открыть второй слот";
 	}
 	for (uint32_t off = 0; off < s_info.img_size;) {

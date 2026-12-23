@@ -72,6 +72,18 @@ static cJSON *link_row(cJSON *kb, const char *text, const char *url)
 	return kb;
 }
 
+/* Итог поверх прежнего сообщения, а если его нет или правка не прошла - новым. */
+static void show(int msg, const char *text, cJSON *kb)
+{
+	cJSON *copy = msg ? cJSON_Duplicate(kb, true) : kb;
+
+	if (msg && tg_edit(msg, text, kb)) {
+		cJSON_Delete(copy);
+	} else {
+		tg_send(text, copy);
+	}
+}
+
 static void set_alias(const char *arg)
 {
 	char *end;
@@ -128,11 +140,7 @@ static void do_scan(void)
 		 : !ready ? "Чтобы прошить узел, отправь ему start ota и ищи снова."
 			  : "Какой узел обновить?");
 	kb = row(kb, "🔄 Искать снова", 's', 0);
-	if (msg) {
-		tg_edit(msg, text, kb);
-	} else {
-		tg_send(text, kb);
-	}
+	show(msg, text, kb);
 }
 
 /* Узел и скачанный файл известны: спросить подтверждение. */
@@ -162,11 +170,7 @@ static void ask_flash(int msg)
 	}
 	kb = row(kb, "📥 Другая прошивка", 'p', s_sel);
 	kb = row(kb, "Отмена", 'n', 0);
-	if (msg) {
-		tg_edit(msg, text, kb);
-	} else {
-		tg_send(text, kb);
-	}
+	show(msg, text, kb);
 }
 
 /* Узел выбран: спросить, откуда взять прошивку. */
@@ -275,11 +279,7 @@ static void do_release(int i)
 	}
 	row(kb, "⬅️ Назад", 'p', i);
 	row(kb, "Отмена", 'n', 0);
-	if (msg) {
-		tg_edit(msg, text, kb);
-	} else {
-		tg_send(text, kb);
-	}
+	show(msg, text, kb);
 }
 
 /* ---------- Заливка ---------- */
@@ -288,6 +288,9 @@ static void on_progress(int pct)
 {
 	char text[64];
 
+	if (!s_progress_msg) {
+		return;
+	}
 	if (pct == NODE_CHECK) {
 		tg_edit(s_progress_msg, "⏳ Готово, проверяю, запустился ли узел…", NULL);
 		return;
@@ -296,9 +299,11 @@ static void on_progress(int pct)
 	if (esp_timer_get_time() - s_progress_at < 10 * 1000000LL) {
 		return;
 	}
-	s_progress_at = esp_timer_get_time();
 	snprintf(text, sizeof(text), "⏳ Заливаю… %d %%", pct);
-	tg_edit(s_progress_msg, text, NULL);
+	if (!tg_edit(s_progress_msg, text, NULL)) {
+		s_progress_msg = 0; /* связь пропала: ожидание тормозило бы заливку, дальше молча */
+	}
+	s_progress_at = esp_timer_get_time();
 }
 
 /* После WiFi OTA домашняя сеть поднимается не сразу. */
@@ -361,13 +366,13 @@ static void file_checked(int msg, const char *err)
 
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s", err);
-		tg_edit(msg, text, s_sel >= 0 ? row(NULL, "🔄 Выбрать снова", 'p', s_sel) : NULL);
+		show(msg, text, s_sel >= 0 ? row(NULL, "🔄 Выбрать снова", 'p', s_sel) : NULL);
 		return;
 	}
 	const fw_info_t *fw = fw_store_get();
 
 	if (fw->kind == FW_SELF) {
-		tg_edit(msg, "Это прошивка для меня самого. Обновиться?",
+		show(msg, "Это прошивка для меня самого. Обновиться?",
 			row(row(NULL, "✅ Обновиться", 'u', 0), "Отмена", 'n', 0));
 		return;
 	}
@@ -383,7 +388,7 @@ static void file_checked(int msg, const char *err)
 	if (lib_ok() && !lib_has(fw->name, fw_store_size())) {
 		row(kb, "💾 Сохранить в память", 'K', 0);
 	}
-	tg_edit(msg, text, kb);
+	show(msg, text, kb);
 }
 
 static void file_ready(int msg, const char *name, const char *err)
@@ -482,7 +487,7 @@ static void do_save_all(void)
 	core_touch();
 	s_lib_msg = tg_send("🔍 Смотрю последний релиз…", NULL);
 	lib_save_all(on_lib, text, sizeof(text));
-	tg_edit(s_lib_msg, text, files_kb());
+	show(s_lib_msg, text, files_kb());
 }
 
 /* Файлы релиза для сохранения, без привязки к узлу. */
@@ -504,7 +509,7 @@ static void do_release_lib(void)
 	kb = row(kb, "💾 К списку", 'F', 0);
 	snprintf(text, sizeof(text), "%s %s%s", err ? "❌" : "📥", err ? err : release_title(),
 		 err ? "" : "\n\nЧто сохранить в память? ✅ уже есть");
-	tg_edit(msg, text, kb);
+	show(msg, text, kb);
 }
 
 static void do_save_one(int k)
@@ -523,7 +528,7 @@ static void do_save_one(int k)
 
 	snprintf(text, sizeof(text), "%s %s%s%s", err ? "❌" : "💾 Сохранено:", f->name, err ? ": " : "",
 		 err ? err : "");
-	tg_edit(msg, text, files_kb());
+	show(msg, text, files_kb());
 }
 
 static void do_delete_list(void)
@@ -625,13 +630,17 @@ static void do_check(void)
 	} else {
 		snprintf(text, sizeof(text), "✅ Стоит последняя версия, %s", cur);
 	}
-	tg_edit(msg, text, kb);
+	show(msg, text, kb);
 }
 
 static void do_self_release(void)
 {
 	char text[160];
 
+	if (!self_new()[0]) { /* кнопка из старого сообщения: версия уже стоит или забыта */
+		do_check();
+		return;
+	}
 	core_touch();
 	snprintf(text, sizeof(text), "⬇️ Обновляюсь до версии %s…", self_new());
 	int msg = tg_send(text, NULL);
@@ -639,7 +648,7 @@ static void do_self_release(void)
 
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s", err);
-		tg_edit(msg, text, NULL);
+		show(msg, text, NULL);
 		return;
 	}
 	tg_edit(msg, "✅ Обновился, перезагружаюсь. Если новая версия не выйдет на связь, вернусь на старую.",
@@ -746,7 +755,7 @@ static void on_callback(cJSON *cb)
 	int i = -1;
 
 	bool ok = data && sscanf(data, "%c:%lx:%d", &act, &nonce, &i) == 3 &&
-		  (act == 's' || nonce == core_gen());
+		  (act == 's' || act == 'g' || nonce == core_gen());
 
 	if (id) {
 		cJSON *b = cJSON_CreateObject(), *root;
@@ -815,9 +824,13 @@ static void check_first_try(int64_t started)
 		why = "Telegram не принял токен бота, проверь его";
 	} else if (esp_timer_get_time() - started > FIRST_TRY_US) {
 		if (cfg()->web && net_was_up()) {
-			return; /* страница доступна, Telegram подождём */
+			/* Страница работает, значит WiFi верный. Telegram подождём. */
+			cfg_set_verified();
+			return;
 		}
-		if (net_wait(0)) {
+		if (st == 409) {
+			why = "Этого бота уже использует другая плата или программа. Создай отдельного";
+		} else if (net_wait(0)) {
 			why = "WiFi подключился, но Telegram не отвечает. Проверь интернет";
 		} else if (r == WIFI_REASON_NO_AP_FOUND) {
 			why = "Сеть WiFi не найдена. Проверь имя и что она работает на 2,4 ГГц";
@@ -949,6 +962,9 @@ static void local_task(void *arg)
 	for (;; vTaskDelay(pdMS_TO_TICKS(1000))) {
 		int64_t now = esp_timer_get_time();
 
+		if (s_pending && web_idle_s() < 60) {
+			mark_valid(); /* на страницу вошли: версия рабочая и без Telegram */
+		}
 		if (op_active()) {
 			down = 0;
 			continue;
@@ -972,9 +988,6 @@ static void local_task(void *arg)
 			down = 0;
 			op_end();
 			continue;
-		}
-		if (s_pending && web_idle_s() < 60) {
-			mark_valid(); /* страницей пользуются: версия рабочая */
 		}
 		if (s_pending && now - since > OFFLINE_US && op_try(OP_SYS, 0)) {
 			ESP_LOGE(TAG, "свежая версия не нашла роутер, возвращаю прежнюю");
@@ -1133,7 +1146,7 @@ static void bot_task(void *arg)
 					on_update(m, cb);
 					op_end();
 				} else {
-					tg_send("⏳ Идёт работа с веб-страницы, дождись её итога", NULL);
+					tg_send("⏳ Уже идёт другая работа, дождись её итога", NULL);
 				}
 			}
 			cJSON_Delete(u);

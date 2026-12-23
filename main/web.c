@@ -240,7 +240,8 @@ static const char *job_start(const char *act, int i)
 
 bool web_auto_flash(void)
 {
-	if (!op_try(OP_BTN, 0)) {
+	/* Страница раз в пару секунд ненадолго берёт замок: ждём, а не считаем это работой. */
+	if (!op_try(OP_BTN, 1500)) {
 		return false;
 	}
 	s_from = "🔘 По кнопке BOOT";

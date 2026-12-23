@@ -27,13 +27,14 @@ static const char *TAG = "lib";
 static lib_file_t *s_files;
 static int s_n;
 static bool s_ok;
+static uint32_t s_free; /* LittleFS считает место обходом всех файлов: помним ответ */
 static uint8_t s_buf[4096];
 
 bool lib_ok(void) { return s_ok; }
 int lib_count(void) { return s_n; }
 const lib_file_t *lib_get(int i) { return &s_files[i]; }
 
-static uint32_t free_bytes(void)
+static uint32_t count_free(void)
 {
 	size_t total = 0, used = 0;
 
@@ -111,6 +112,7 @@ static void refresh(void)
 	}
 	qsort(s_files, s_n, sizeof(s_files[0]), by_name);
 	load_stars();
+	s_free = count_free();
 }
 
 void lib_init(void)
@@ -128,7 +130,7 @@ void lib_init(void)
 	}
 	unlink(TMP);
 	refresh();
-	ESP_LOGI(TAG, "прошивок: %d, свободно %u КБ", s_n, (unsigned)(free_bytes() / 1024));
+	ESP_LOGI(TAG, "прошивок: %d, свободно %u КБ", s_n, (unsigned)(s_free / 1024));
 }
 
 bool lib_has(const char *name, uint32_t size)
@@ -143,7 +145,7 @@ bool lib_has(const char *name, uint32_t size)
 
 void lib_summary(char *out, size_t len)
 {
-	unsigned mb10 = free_bytes() / (1024 * 1024 / 10);
+	unsigned mb10 = s_free / (1024 * 1024 / 10);
 
 	snprintf(out, len, "Прошивок: %d, свободно %u,%u МБ", s_n, mb10 / 10, mb10 % 10);
 }
@@ -167,7 +169,7 @@ static const char *write_out(const char *raw)
 	if (!lib_has(name, size) && s_n >= MAX_FILES) {
 		return "Слишком много файлов, удали лишние";
 	}
-	if (size > free_bytes()) {
+	if (size > s_free) {
 		return "Не хватает места, удали лишние прошивки";
 	}
 	int fd = open(TMP, O_WRONLY | O_CREAT | O_TRUNC, 0644);
