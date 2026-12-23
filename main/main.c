@@ -11,7 +11,6 @@
 #include "net.h"
 #include "portal.h"
 #include "release.h"
-#include "dl.h"
 #include "nodes.h"
 #include "tg.h"
 #include "web.h"
@@ -429,9 +428,7 @@ static void do_release_file(int i)
 	snprintf(text, sizeof(text), "⬇️ Скачиваю %s…", f->name);
 	int msg = tg_send(text, NULL);
 
-	op_status(-1, "%s", text);
-	led_set(LED_DOWNLOAD);
-	file_ready(msg, f->name, dl_to_store(f->url, f->size));
+	file_checked(msg, lib_fetch_release(i));
 }
 
 /* ---------- Память прошивок ---------- */

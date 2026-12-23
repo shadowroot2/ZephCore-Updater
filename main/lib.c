@@ -303,6 +303,29 @@ static int auto_file(const target_t *t)
 	return stars == 1 ? star : fits == 0 ? -1 : fits == 1 ? fit : -2;
 }
 
+const char *lib_fetch_release(int k)
+{
+	const rel_file_t *f = release_file(k);
+	char res[320];
+
+	op_status(-1, "⬇️ Скачиваю %s…", f->name);
+	led_set(LED_DOWNLOAD);
+	const char *err = core_file_done(f->name, dl_to_store(f->url, f->size));
+
+	if (err || !s_ok || lib_has(f->name, f->size)) {
+		return err;
+	}
+	op_status(-1, "💾 Сохраняю в память %s…", f->name);
+	const char *why = write_out(f->name); /* залить можно и без копии: это не ошибка */
+
+	ESP_LOGI(TAG, "%s: %s", f->name, why ? why : "сохранён");
+	snprintf(res, sizeof(res), "✅ Файл проверен%s %s%s%s", why ? ":" : " и сохранён в память:", f->name,
+		 why ? "\n⚠️ В память не сохранил: " : "", why ? why : "");
+	core_touch();
+	op_result(true, res);
+	return NULL;
+}
+
 /* В памяти пусто: взять из релиза, если подходит ровно один файл. */
 static const char *auto_release(const target_t *t)
 {
@@ -325,11 +348,7 @@ static const char *auto_release(const target_t *t)
 		return fits ? "В релизе несколько прошивок для этого узла. Сохрани нужную в память"
 			    : "Ни в памяти, ни в релизе нет прошивки для этого узла";
 	}
-	const rel_file_t *f = release_file(fit);
-
-	op_status(-1, "⬇️ Скачиваю %s…", f->name);
-	led_set(LED_DOWNLOAD);
-	return core_file_done(f->name, dl_to_store(f->url, f->size));
+	return lib_fetch_release(fit);
 }
 
 bool lib_auto(void (*pct)(int), lib_progress_fn say, char *out, size_t len)

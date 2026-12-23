@@ -7,7 +7,6 @@
 
 #include "cJSON.h"
 #include "cfg.h"
-#include "dl.h"
 #include "esp_app_desc.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -137,11 +136,9 @@ static void job_task(void *arg)
 	} else if (strcmp(s_job.act, "get") == 0) {
 		const rel_file_t *f = release_file(s_job.i);
 
-		op_status(-1, "⬇️ Скачиваю %s…", f->name);
 		snprintf(out, sizeof(out), "⬇️ Скачиваю %s…", f->name);
 		report(out);
-		led_set(LED_DOWNLOAD);
-		core_file_done(f->name, dl_to_store(f->url, f->size));
+		lib_fetch_release(s_job.i);
 	} else if (strcmp(s_job.act, "file") == 0) {
 		if (!core_file_done(s_job.text, s_job.err) && s_job.i) {
 			lib_save_current();

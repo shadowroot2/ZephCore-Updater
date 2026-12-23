@@ -1,7 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Поднимать при каждой сборке, которую ставят на плату
-set(PROJECT_VER "1.1.2")
+set(PROJECT_VER "1.1.3")
 project(zephcore-updater)
 
 # Готовая прошивка с версией в имени: firmware/zephcore-updater-1.1.0.bin
