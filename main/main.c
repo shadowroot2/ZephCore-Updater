@@ -290,25 +290,59 @@ static void ask_flash(int msg)
 	}
 }
 
-/* Узел выбран: предложить подходящее из релиза или дождаться файла. */
+/* Узел выбран: спросить, откуда взять прошивку. */
 static void do_pick(int i)
 {
 	const target_t *t = &s_dev[i];
 	const fw_info_t *fw = fw_store_get();
-	char name[64], info[128], text[768], label[128];
+	char name[64], info[128], text[384], label[128];
+	cJSON *kb = NULL;
+
+	s_sel = i;
+	s_nonce = esp_random();
+	dev_describe(t, name, sizeof(name), info, sizeof(info));
+	snprintf(text, sizeof(text), "%s %s\n     %s\n\nОткуда взять прошивку?", dev_dot(t), name, info);
+	if (fw && fw->kind != FW_SELF && match(t) != BOARD_MISMATCH) {
+		snprintf(label, sizeof(label), "📦 Уже скачан: %s", fw->name);
+		kb = row(kb, label, 'c', i);
+	}
+	kb = row(kb, "📥 Из последнего релиза", 'r', i);
+	row(kb, "📎 Прислать файл", 'f', i);
+	if (!t->wifi) {
+		row(kb, "↩️ Вернуть без прошивки", 'b', i);
+	}
+	row(kb, "Отмена", 'n', 0);
+	tg_send(text, kb);
+}
+
+/* Дальше файл придёт обычным сообщением: on_document() видит выбранный узел. */
+static void ask_file(int i)
+{
+	const target_t *t = &s_dev[i];
+	char name[64], info[128], text[384];
+
+	s_sel = i;
+	s_nonce = esp_random();
+	dev_describe(t, name, sizeof(name), info, sizeof(info));
+	snprintf(text, sizeof(text), "📎 Жду файл для узла %s\n\nНужен %s", name,
+		 t->wifi ? "…-update.bin" : "…-OTA-….zip");
+	tg_send(text, row(row(NULL, "⬅️ Назад", 'p', i), "Отмена", 'n', 0));
+}
+
+/* Прошивки последнего релиза, подходящие узлу. */
+static void do_release(int i)
+{
+	const target_t *t = &s_dev[i];
+	char name[64], info[128], text[512], label[128];
 	cJSON *kb = NULL;
 	int found = 0;
 
 	s_sel = i;
 	s_nonce = esp_random();
-	int msg = tg_send("🔍 Смотрю, что есть в релизе…", NULL);
+	int msg = tg_send("🔍 Смотрю последний релиз…", NULL);
 	const char *err = release_fetch();
 
 	dev_describe(t, name, sizeof(name), info, sizeof(info));
-	if (fw && fw->kind != FW_SELF && match(t) != BOARD_MISMATCH) {
-		snprintf(label, sizeof(label), "📦 Уже скачан: %s", fw->name);
-		kb = row(kb, label, 'c', i);
-	}
 	for (int k = 0; !err && k < release_count(); k++) {
 		const char *f = release_file(k)->name;
 		char l[96];
@@ -320,24 +354,21 @@ static void do_pick(int i)
 			found++;
 		}
 	}
-	int n = snprintf(text, sizeof(text), "%s %s\n     %s\n\n", dev_dot(t), name, info);
-
 	if (err) {
-		snprintf(text + n, sizeof(text) - n, "⚠️ Релиз не открылся: %s.\n\nПришли файл прошивки.",
-			 err);
-		kb = row(kb, "🔄 Ещё раз", 'p', i);
+		snprintf(text, sizeof(text), "❌ Релиз не открылся: %s", err);
+		kb = row(kb, "🔄 Ещё раз", 'r', i);
 	} else if (found) {
-		snprintf(text + n, sizeof(text) - n,
-			 "Релиз: %s\n\nВыбери прошивку из релиза или пришли свой файл.%s", release_title(),
+		snprintf(text, sizeof(text), "📥 %s\n\nКакую прошивку залить в %s?%s", release_title(), name,
 			 t->wifi ? "\n\n⚠️ Модель платы узнаю только при заливке. Чужую прошивку не залью." : "");
 	} else {
-		snprintf(text + n, sizeof(text) - n,
-			 "Релиз: %s\nПодходящей прошивки в нём нет.\n\nПришли свой файл.", release_title());
+		snprintf(text, sizeof(text), "📥 %s\n\n🤷 Для узла %s в релизе ничего нет.",
+			 release_title(), name);
 	}
-	if (!t->wifi) {
-		kb = row(kb, "↩️ Вернуть без прошивки", 'b', i);
+	if (!found) {
+		kb = row(kb, "📎 Прислать файл", 'f', i);
 	}
-	kb = row(kb, "Отмена", 'n', 0);
+	row(kb, "⬅️ Назад", 'p', i);
+	row(kb, "Отмена", 'n', 0);
 	if (msg) {
 		tg_edit(msg, text, kb);
 	} else {
@@ -599,7 +630,7 @@ static void on_text(const char *t)
 			 "Как обновить узел:\n"
 			 "1️⃣ Отправь узлу start ota\n"
 			 "2️⃣ Нажми «Искать» и выбери узел\n"
-			 "3️⃣ Выбери прошивку из релиза или пришли файл:\n"
+			 "3️⃣ Возьми прошивку из последнего релиза или пришли файл:\n"
 			 "      • nRF52: …-OTA-….zip\n"
 			 "      • ESP32-репитер: …-update.bin\n\n"
 			 "🏷 Подписать узел из списка:\n"
@@ -658,6 +689,8 @@ static void on_callback(cJSON *cb)
 	} else if (i >= 0 && i < s_dev_n) {
 		switch (act) {
 		case 'p': do_pick(i); break;
+		case 'r': do_release(i); break;
+		case 'f': ask_file(i); break;
 		case 'c':
 			s_sel = i;
 			s_nonce = esp_random();
