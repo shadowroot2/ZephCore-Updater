@@ -7,3 +7,4 @@ managed_components/
 .DS_Store
 .env
 *.log
+backup/

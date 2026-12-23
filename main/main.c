@@ -22,6 +22,9 @@
 
 static const char *TAG = "main";
 #define MAX_DEV      12
+#define OTAFIX_URL   "https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest"
+/* В официальном OTAFIX платы M8 нет, загрузчик приложен к релизу ShadoW */
+#define OTAFIX_M8_URL "https://github.com/shadowroot2/ZephCore/releases/tag/shadow-v20261222.1"
 #define OFFLINE_US   (15 * 60 * 1000000LL) /* без Telegram столько - перезагрузка */
 
 typedef struct {
@@ -56,6 +59,17 @@ static cJSON *row(cJSON *kb, const char *text, char act, int idx)
 	return kb;
 }
 
+static cJSON *link_row(cJSON *kb, const char *text, const char *url)
+{
+	cJSON *r = cJSON_CreateArray(), *b = cJSON_CreateObject();
+
+	cJSON_AddStringToObject(b, "text", text);
+	cJSON_AddStringToObject(b, "url", url);
+	cJSON_AddItemToArray(r, b);
+	cJSON_AddItemToArray(kb, r);
+	return kb;
+}
+
 /* ---------- Подписи узлов: NVS, ключ - MAC ---------- */
 
 static const uint8_t *dev_mac(const target_t *t) { return t->wifi ? t->ap.bssid : t->ble.addr; }
@@ -67,25 +81,63 @@ static void mac_key(const target_t *t, char out[16])
 	snprintf(out, 16, "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
-static void dev_title(const target_t *t, char *out, size_t len)
+/* Имена приходят из эфира. Битый UTF-8 Telegram не примет вместе со всем сообщением. */
+static void utf8_clean(char *s)
+{
+	for (uint8_t *p = (uint8_t *)s; *p;) {
+		int n = *p < 0x80 ? 1 : (*p & 0xE0) == 0xC0 ? 2 : (*p & 0xF0) == 0xE0 ? 3
+			: (*p & 0xF8) == 0xF0 ? 4 : 0;
+		bool ok = n && !(n == 1 && *p < 0x20);
+
+		for (int i = 1; ok && i < n; i++) {
+			ok = (p[i] & 0xC0) == 0x80;
+		}
+		if (!ok) {
+			*p = '?';
+			n = 1;
+		}
+		p += n;
+	}
+}
+
+static const char *signal_dot(int rssi)
+{
+	return rssi >= -75 ? "🟢" : rssi >= -88 ? "🟡" : "🔴";
+}
+
+static const char *dev_dot(const target_t *t)
+{
+	return signal_dot(t->wifi ? t->ap.rssi : t->ble.rssi);
+}
+
+/* name - подпись или имя из эфира, info - подробности под ним, может быть пустой */
+static void dev_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
 {
 	const uint8_t *m = dev_mac(t);
-	const char *name = t->wifi ? OTA_SSID : t->ble.name[0] ? t->ble.name : "без имени";
-	char key[16], alias[48] = "";
-	size_t alen = sizeof(alias);
+	const char *air = t->wifi ? "ESP32-репитер" : t->ble.name[0] ? t->ble.name : "Без имени";
+	char key[16];
+	size_t alen = nlen;
+	bool alias = false;
 	nvs_handle_t h;
 
 	mac_key(t, key);
 	if (nvs_open("alias", NVS_READONLY, &h) == ESP_OK) {
-		if (nvs_get_str(h, key, alias, &alen) != ESP_OK) {
-			alias[0] = 0;
-		}
+		alias = nvs_get_str(h, key, name, &alen) == ESP_OK;
 		nvs_close(h);
 	}
-	/* У BLE-адреса NimBLE младший байт первый, у BSSID - последний. */
-	snprintf(out, len, "%s%s%s · %s · %02X:%02X · %d dBm", alias, alias[0] ? " · " : "", name,
-		 t->wifi ? "WiFi" : "BLE", t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0],
-		 t->wifi ? t->ap.rssi : t->ble.rssi);
+	if (!alias) {
+		snprintf(name, nlen, "%s", air);
+	}
+	/* Хвост MAC нужен узлам в OTA: у них вместо имени модель платы.
+	 * У BLE-адреса NimBLE младший байт первый, у BSSID - последний. */
+	if (t->wifi || t->ble.dfu) {
+		snprintf(info, ilen, "%s%s%02X:%02X", alias ? air : "", alias ? " · " : "",
+			 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
+	} else {
+		snprintf(info, ilen, "%s", alias ? air : "");
+	}
+	utf8_clean(name);
+	utf8_clean(info);
 }
 
 static void set_alias(const char *arg)
@@ -99,7 +151,7 @@ static void set_alias(const char *arg)
 		end++;
 	}
 	if (i < 1 || i > s_dev_n || !*end || strlen(end) >= 48) {
-		tg_send("Формат: /name 2 Кухня (номер из последнего поиска)", NULL);
+		tg_send("Формат: /name 2 Репитер балкон (номер из последнего поиска)", NULL);
 		return;
 	}
 	mac_key(&s_dev[i - 1], key);
@@ -131,7 +183,7 @@ static board_match_t match(const target_t *t)
 static void do_scan(void)
 {
 	static ble_dev_t ble[MAX_DEV];
-	static char text[2048];
+	static char text[3072];
 	net_ap_t ap[4];
 	const fw_info_t *fw = fw_store_get();
 	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
@@ -141,46 +193,57 @@ static void do_scan(void)
 
 	s_nonce = esp_random();
 	s_dev_n = 0;
+	/* Сначала узлы в OTA, потом остальные: нумерация идёт подряд. */
 	for (int i = 0; i < na; i++) {
 		s_dev[s_dev_n++] = (target_t){ .wifi = true, .ap = ap[i] };
 	}
-	for (int i = 0; i < nb; i++) {
-		s_dev[s_dev_n++] = (target_t){ .ble = ble[i] };
-	}
-
-	int n = snprintf(text, sizeof(text), "Файл: %s\n\n", fw ? fw->name : "нет, пришли его мне");
-
-	for (int i = 0; i < s_dev_n && n < (int)sizeof(text) - 256; i++) {
-		target_t *t = &s_dev[i];
-		char title[128], btn[160];
-		const char *st;
-		bool dfu = t->wifi || t->ble.dfu;
-
-		dev_title(t, title, sizeof(title));
-		if (!dfu) {
-			st = "не в OTA, отправь start ota";
-		} else if (!fw) {
-			st = "готов, нет файла";
-		} else {
-			switch (match(t)) {
-			case BOARD_MATCH:   st = "✅ готов"; break;
-			case BOARD_UNKNOWN: st = "⚠️ плату проверить не могу"; break;
-			default:            st = "⛔ файл от другой платы"; break;
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < nb; i++) {
+			if (ble[i].dfu == (pass == 0)) {
+				s_dev[s_dev_n++] = (target_t){ .ble = ble[i] };
 			}
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s\n    %s\n", i + 1, title, st);
-		if (dfu) {
-			ready++;
-			snprintf(btn, sizeof(btn), "%d. %s", i + 1, title);
-			kb = row(kb, btn, 'p', i);
+		if (pass == 0) {
+			ready = s_dev_n;
 		}
 	}
-	if (!s_dev_n) {
-		n += snprintf(text + n, sizeof(text) - n, "Никого не нашёл.\n");
+
+	int n = snprintf(text, sizeof(text), "📦 %s\n", fw ? fw->name : "Файл ещё не прислан");
+
+	for (int i = 0; i < s_dev_n && n < (int)sizeof(text) - 400; i++) {
+		target_t *t = &s_dev[i];
+		char name[64], info[128], btn[96];
+		const char *note = "";
+
+		dev_describe(t, name, sizeof(name), info, sizeof(info));
+		if (i == 0 && ready) {
+			n += snprintf(text + n, sizeof(text) - n, "\n🚀 Ждут прошивку\n");
+		} else if (i == ready) {
+			n += snprintf(text + n, sizeof(text) - n, "\n💤 В обычном режиме\n");
+		}
+		if (i < ready) {
+			if (fw) {
+				board_match_t m = match(t);
+
+				note = m == BOARD_MATCH ? "\n     ✅ файл подходит"
+				       : m == BOARD_UNKNOWN ? "\n     ⚠️ плату проверить не могу"
+							    : "\n     ⛔ файл от другой платы";
+				if (t->wifi && m == BOARD_MATCH) {
+					note = "\n     ✅ плату проверю перед заливкой";
+				}
+			}
+			snprintf(btn, sizeof(btn), "%d. %s", i + 1, name);
+			kb = row(kb, btn, 'p', i);
+		}
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, dev_dot(t),
+			      name, info[0] ? "\n     " : "", info, note);
 	}
 	snprintf(text + n, sizeof(text) - n, "\n%s",
-		 ready ? "Куда заливать?" : "Отправь узлу start ota и ищи снова.");
-	kb = row(kb, "🔍 Искать снова", 's', 0);
+		 !s_dev_n ? "🤷 Никого не нашёл. Отправь узлу start ota и ищи снова."
+		 : !ready ? "Чтобы прошить узел, отправь ему start ota и ищи снова."
+		 : fw     ? "Куда заливать?"
+			  : "Пришли файл прошивки, потом выбери узел.");
+	kb = row(kb, "🔄 Искать снова", 's', 0);
 	if (msg) {
 		tg_edit(msg, text, kb);
 	} else {
@@ -193,19 +256,19 @@ static void do_pick(int i)
 	target_t *t = &s_dev[i];
 	const fw_info_t *fw = fw_store_get();
 	board_match_t m = match(t);
-	char title[128], text[512];
+	char name[64], info[128], text[640];
 	cJSON *kb = NULL;
 
-	dev_title(t, title, sizeof(title));
+	dev_describe(t, name, sizeof(name), info, sizeof(info));
 	if (fw && m != BOARD_MISMATCH) {
-		snprintf(text, sizeof(text), "Залить\n%s\nв\n%s?%s", fw->name, title,
+		snprintf(text, sizeof(text), "Залить прошивку?\n\n📦 %s\n%s %s\n     %s%s", fw->name, dev_dot(t), name, info,
 			 m == BOARD_UNKNOWN ? "\n\n⚠️ Имя загрузчика незнакомое, плату проверить "
 					      "не могу. Чужая прошивка не запустится."
 			 : t->wifi ? "\n\nПлату проверю после подключения, перед заливкой."
 				   : "");
 		kb = row(kb, "✅ Да, залить", 'y', i);
 	} else {
-		snprintf(text, sizeof(text), "%s\n%s", title,
+		snprintf(text, sizeof(text), "%s %s\n     %s\n\n%s", dev_dot(t), name, info,
 			 fw ? "Файл не подходит этому узлу, заливать не буду."
 			    : "Сначала пришли файл прошивки.");
 	}
@@ -337,7 +400,7 @@ static void on_document(cJSON *doc)
 
 static void on_text(const char *t)
 {
-	char text[384];
+	char text[1536];
 
 	if (strcmp(t, "/scan") == 0) {
 		do_scan();
@@ -347,12 +410,27 @@ static void on_text(const char *t)
 		const fw_info_t *fw = fw_store_get();
 
 		snprintf(text, sizeof(text),
-			 "ZephCore Updater %s\nФайл: %s\n\n"
-			 "1. Пришли …-OTA-….zip (nRF52) или …-update.bin (ESP32-репитер)\n"
-			 "2. Отправь узлу start ota\n3. /scan и выбери узел\n\n"
-			 "/name 2 Кухня - подписать узел из списка",
-			 esp_app_get_description()->version, fw ? fw->name : "нет");
-		tg_send(text, NULL);
+			 "📡 Обновлятор\n"
+			 "Обновляю узлы ZephCore по воздуху\n\n"
+			 "Как обновить узел:\n"
+			 "1️⃣ Пришли мне файл прошивки\n"
+			 "      • nRF52: …-OTA-….zip\n"
+			 "      • ESP32-репитер: …-update.bin\n"
+			 "2️⃣ Отправь узлу start ota\n"
+			 "3️⃣ Нажми «Искать» и выбери узел\n\n"
+			 "🏷 Подписать узел из списка:\n"
+			 "      /name 2 Репитер балкон\n\n"
+			 "⚠️ Узлам на nRF52 нужен загрузчик OTAFIX. Со штатным обновление "
+			 "по воздуху может не сработать. Поставь его заранее по USB, "
+			 "строго для своей платы.\n\n"
+			 "📦 Файл: %s\n"
+			 "⚙️ Версия: %s",
+			 fw ? fw->name : "ещё не прислан", esp_app_get_description()->version);
+		cJSON *kb = row(NULL, "🔍 Искать", 's', 0);
+
+		link_row(kb, "🧰 Загрузчики OTAFIX", OTAFIX_URL);
+		link_row(kb, "🧰 Загрузчик для ThinkNode M8", OTAFIX_M8_URL);
+		tg_send(text, kb);
 	}
 }
 
@@ -428,7 +506,7 @@ static void bot_task(void *arg)
 		if (!greeted) {
 			greeted = true;
 			esp_ota_mark_app_valid_cancel_rollback();
-			tg_send("🟢 Обновлятор на связи. /scan - поиск узлов", NULL);
+			tg_send("🟢 Обновлятор на связи", row(NULL, "🔍 Искать", 's', 0));
 		}
 		cJSON *u = cJSON_DetachItemFromArray(res, 0);
 
