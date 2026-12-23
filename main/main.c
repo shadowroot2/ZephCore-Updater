@@ -4,19 +4,25 @@
 #include <string.h>
 
 #include "ble.h"
+#include "cfg.h"
 #include "fw_store.h"
 #include "led.h"
 #include "net.h"
-#include "secrets.h"
+#include "portal.h"
+#include "release.h"
+#include "dl.h"
 #include "tg.h"
 #include "wifi_ota.h"
 
 #include "esp_app_desc.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "driver/gpio.h"
 #include "esp_ota_ops.h"
 #include "esp_random.h"
 #include "esp_system.h"
 #include "esp_timer.h"
+#include "esp_wifi.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "nvs_flash.h"
@@ -26,6 +32,8 @@ static const char *TAG = "main";
 #define OTAFIX_URL   "https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest"
 /* В официальном OTAFIX платы M8 нет, загрузчик приложен к релизу ShadoW */
 #define OTAFIX_M8_URL "https://github.com/shadowroot2/ZephCore/releases/tag/shadow-v20261222.1"
+#define BOOT_BUTTON  GPIO_NUM_0
+#define FIRST_TRY_US (75 * 1000000LL) /* столько ждём первую связь с новыми настройками */
 #define OFFLINE_US   (15 * 60 * 1000000LL) /* без Telegram столько - перезагрузка */
 
 typedef struct {
@@ -36,11 +44,13 @@ typedef struct {
 
 static target_t s_dev[MAX_DEV];
 static int s_dev_n;
+static int s_sel = -1; /* узел, для которого сейчас выбирают прошивку */
 /* Кнопки действуют, только пока совпадает номер: после перезагрузки, нового файла
  * или нового поиска старые кнопки ничего не прошьют. */
 static uint32_t s_nonce;
 static int s_progress_msg;
 static int64_t s_progress_at;
+static volatile bool s_busy; /* идёт заливка: кнопка настройки не действует */
 
 /* ---------- Кнопки ---------- */
 
@@ -149,6 +159,7 @@ static void set_alias(const char *arg)
 	char key[16];
 	nvs_handle_t h;
 
+	/* Пустой аргумент даст i = 0 и подсказку ниже. */
 	while (*end == ' ') {
 		end++;
 	}
@@ -187,7 +198,6 @@ static void do_scan(void)
 	static ble_dev_t ble[MAX_DEV];
 	static char text[3072];
 	net_ap_t ap[4];
-	const fw_info_t *fw = fw_store_get();
 	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
 	led_set(LED_SCAN);
 	int na = net_scan_ota(ap, 4), nb = ble_scan(ble, MAX_DEV - na, 8000);
@@ -202,6 +212,7 @@ static void do_scan(void)
 
 	s_nonce = esp_random();
 	s_dev_n = 0;
+	s_sel = -1;
 	/* Сначала узлы в OTA, потом остальные: нумерация идёт подряд. */
 	for (int i = 0; i < na; i++) {
 		s_dev[s_dev_n++] = (target_t){ .wifi = true, .ap = ap[i] };
@@ -217,12 +228,11 @@ static void do_scan(void)
 		}
 	}
 
-	int n = snprintf(text, sizeof(text), "📦 %s\n", fw ? fw->name : "Файл ещё не прислан");
+	int n = snprintf(text, sizeof(text), "📡 Узлы рядом\n");
 
 	for (int i = 0; i < s_dev_n && n < (int)sizeof(text) - 400; i++) {
 		target_t *t = &s_dev[i];
 		char name[64], info[128], btn[96];
-		const char *note = "";
 
 		dev_describe(t, name, sizeof(name), info, sizeof(info));
 		if (i == 0 && ready) {
@@ -231,27 +241,16 @@ static void do_scan(void)
 			n += snprintf(text + n, sizeof(text) - n, "\n💤 В обычном режиме\n");
 		}
 		if (i < ready) {
-			if (fw) {
-				board_match_t m = match(t);
-
-				note = m == BOARD_MATCH ? "\n     ✅ файл подходит"
-				       : m == BOARD_UNKNOWN ? "\n     ⚠️ плату проверить не могу"
-							    : "\n     ⛔ файл от другой платы";
-				if (t->wifi && m == BOARD_MATCH) {
-					note = "\n     ✅ плату проверю перед заливкой";
-				}
-			}
 			snprintf(btn, sizeof(btn), "%d. %s", i + 1, name);
 			kb = row(kb, btn, 'p', i);
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, dev_dot(t),
-			      name, info[0] ? "\n     " : "", info, note);
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s\n", i + 1, dev_dot(t),
+			      name, info[0] ? "\n     " : "", info);
 	}
 	snprintf(text + n, sizeof(text) - n, "\n%s",
 		 !s_dev_n ? "🤷 Никого не нашёл. Отправь узлу start ota и ищи снова."
 		 : !ready ? "Чтобы прошить узел, отправь ему start ota и ищи снова."
-		 : fw     ? "Куда заливать?"
-			  : "Пришли файл прошивки, потом выбери узел.");
+			  : "Какой узел обновить?");
 	kb = row(kb, "🔄 Искать снова", 's', 0);
 	if (msg) {
 		tg_edit(msg, text, kb);
@@ -260,9 +259,10 @@ static void do_scan(void)
 	}
 }
 
-static void do_pick(int i)
+/* Узел и скачанный файл известны: спросить подтверждение. */
+static void ask_flash(int msg)
 {
-	target_t *t = &s_dev[i];
+	const target_t *t = &s_dev[s_sel];
 	const fw_info_t *fw = fw_store_get();
 	board_match_t m = match(t);
 	char name[64], info[128], text[640];
@@ -270,22 +270,79 @@ static void do_pick(int i)
 
 	dev_describe(t, name, sizeof(name), info, sizeof(info));
 	if (fw && m != BOARD_MISMATCH) {
-		snprintf(text, sizeof(text), "Залить прошивку?\n\n📦 %s\n%s %s\n     %s%s", fw->name, dev_dot(t), name, info,
+		snprintf(text, sizeof(text), "✅ Файл проверен. Залить?\n\n📦 %s\n%s %s\n     %s%s",
+			 fw->name, dev_dot(t), name, info,
 			 m == BOARD_UNKNOWN ? "\n\n⚠️ Имя загрузчика незнакомое, плату проверить "
 					      "не могу. Чужая прошивка не запустится."
 			 : t->wifi ? "\n\nПлату проверю после подключения, перед заливкой."
 				   : "");
-		kb = row(kb, "✅ Да, залить", 'y', i);
+		kb = row(kb, "✅ Да, залить", 'y', s_sel);
 	} else {
-		snprintf(text, sizeof(text), "%s %s\n     %s\n\n%s", dev_dot(t), name, info,
-			 fw ? "Файл не подходит этому узлу, заливать не буду."
-			    : "Сначала пришли файл прошивки.");
+		snprintf(text, sizeof(text), "⛔ %s\nне подходит узлу %s, заливать не буду.",
+			 fw ? fw->name : "Файл", name);
+	}
+	kb = row(kb, "📥 Другая прошивка", 'p', s_sel);
+	kb = row(kb, "Отмена", 'n', 0);
+	if (msg) {
+		tg_edit(msg, text, kb);
+	} else {
+		tg_send(text, kb);
+	}
+}
+
+/* Узел выбран: предложить подходящее из релиза или дождаться файла. */
+static void do_pick(int i)
+{
+	const target_t *t = &s_dev[i];
+	const fw_info_t *fw = fw_store_get();
+	char name[64], info[128], text[768], label[128];
+	cJSON *kb = NULL;
+	int found = 0;
+
+	s_sel = i;
+	s_nonce = esp_random();
+	int msg = tg_send("🔍 Смотрю, что есть в релизе…", NULL);
+	const char *err = release_fetch();
+
+	dev_describe(t, name, sizeof(name), info, sizeof(info));
+	if (fw && fw->kind != FW_SELF && match(t) != BOARD_MISMATCH) {
+		snprintf(label, sizeof(label), "📦 Уже скачан: %s", fw->name);
+		kb = row(kb, label, 'c', i);
+	}
+	for (int k = 0; !err && k < release_count(); k++) {
+		const char *f = release_file(k)->name;
+		char l[96];
+
+		if (t->wifi ? fw_name_is_esp(f) : fw_name_fits_dfu(f, t->ble.name)) {
+			fw_name_label(f, l, sizeof(l));
+			snprintf(label, sizeof(label), "📥 %s", l);
+			kb = row(kb, label, 'd', k);
+			found++;
+		}
+	}
+	int n = snprintf(text, sizeof(text), "%s %s\n     %s\n\n", dev_dot(t), name, info);
+
+	if (err) {
+		snprintf(text + n, sizeof(text) - n, "⚠️ Релиз не открылся: %s.\n\nПришли файл прошивки.",
+			 err);
+		kb = row(kb, "🔄 Ещё раз", 'p', i);
+	} else if (found) {
+		snprintf(text + n, sizeof(text) - n,
+			 "Релиз: %s\n\nВыбери прошивку из релиза или пришли свой файл.%s", release_title(),
+			 t->wifi ? "\n\n⚠️ Модель платы узнаю только при заливке. Чужую прошивку не залью." : "");
+	} else {
+		snprintf(text + n, sizeof(text) - n,
+			 "Релиз: %s\nПодходящей прошивки в нём нет.\n\nПришли свой файл.", release_title());
 	}
 	if (!t->wifi) {
 		kb = row(kb, "↩️ Вернуть без прошивки", 'b', i);
 	}
 	kb = row(kb, "Отмена", 'n', 0);
-	tg_send(text, kb);
+	if (msg) {
+		tg_edit(msg, text, kb);
+	} else {
+		tg_send(text, kb);
+	}
 }
 
 /* ---------- Заливка ---------- */
@@ -314,8 +371,10 @@ static void do_flash(int i)
 		tg_send("Файл не подходит этому узлу", NULL);
 		return;
 	}
+	s_busy = true;
 	led_set(LED_FLASH);
 	s_nonce = esp_random(); /* второе нажатие той же кнопки не сработает */
+	s_sel = -1;
 	if (t.wifi) {
 		tg_send("⏳ Ухожу на точку узла. Минуту-другую меня не будет на связи.", NULL);
 		err = wifi_ota_flash(t.ap.bssid, node, sizeof(node));
@@ -331,6 +390,7 @@ static void do_flash(int i)
 			not_started = ble_dfu_came_back(&t.ble);
 		}
 	}
+	s_busy = false;
 	led_set(err || not_started ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "заливка: %s", err ? err : not_started ? "записано, но не запустилось" : "успех");
 	if (not_started) {
@@ -362,8 +422,12 @@ static void do_leave(int i)
 	if (s_dev[i].wifi) {
 		return;
 	}
+	s_busy = true;
 	led_set(LED_FLASH);
 	ble_dev_t dev = s_dev[i].ble;
+
+	s_nonce = esp_random();
+	s_sel = -1;
 	const char *err = ble_dfu_leave(&dev);
 	char text[256];
 
@@ -377,6 +441,7 @@ static void do_leave(int i)
 			err = text;
 		}
 	}
+	s_busy = false;
 	led_set(err ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "возврат: %s", err ? err : "успех");
 
@@ -390,8 +455,11 @@ static void do_self_update(void)
 	if (!fw || fw->kind != FW_SELF) {
 		return;
 	}
+	s_busy = true;
 	led_set(LED_FLASH);
 	const char *err = fw_store_self_update();
+
+	s_busy = false;
 
 	led_set(err ? LED_ERROR : LED_OK);
 
@@ -404,22 +472,10 @@ static void do_self_update(void)
 
 /* ---------- Входящие ---------- */
 
-static void on_document(cJSON *doc)
+/* Файл скачан (или нет, тогда err): проверить и предложить следующий шаг. */
+static void file_ready(int msg, const char *name, const char *err)
 {
-	const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(doc, "file_name"));
-	const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(doc, "file_id"));
-	cJSON *size = cJSON_GetObjectItem(doc, "file_size");
 	char text[384];
-
-	if (!name || !id || !cJSON_IsNumber(size) || size->valuedouble < 1 ||
-	    size->valuedouble > fw_store_capacity()) {
-		tg_send("Не могу принять этот файл (предел 4 МБ)", NULL);
-		return;
-	}
-	s_nonce = esp_random();
-	int msg = tg_send("⬇️ Скачиваю…", NULL);
-	led_set(LED_DOWNLOAD);
-	const char *err = tg_download(id, (uint32_t)size->valuedouble);
 
 	if (!err) {
 		err = fw_store_finish(name);
@@ -428,7 +484,7 @@ static void on_document(cJSON *doc)
 	ESP_LOGI(TAG, "файл %s: %s", name, err ? err : "принят");
 	if (err) {
 		snprintf(text, sizeof(text), "❌ %s", err);
-		tg_edit(msg, text, NULL);
+		tg_edit(msg, text, s_sel >= 0 ? row(NULL, "🔄 Выбрать снова", 'p', s_sel) : NULL);
 		return;
 	}
 	const fw_info_t *fw = fw_store_get();
@@ -438,10 +494,90 @@ static void on_document(cJSON *doc)
 			row(row(NULL, "✅ Обновиться", 'u', 0), "Отмена", 'n', 0));
 		return;
 	}
+	if (s_sel >= 0) {
+		ask_flash(msg);
+		return;
+	}
 	snprintf(text, sizeof(text),
-		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nОтправь узлу start ota и нажми «Искать».",
+		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь выбери узел: отправь ему start ota и нажми «Искать».",
 		 fw->name, fw->board, (unsigned)(fw->img_size / 1024));
 	tg_edit(msg, text, row(NULL, "🔍 Искать", 's', 0));
+}
+
+static void on_document(cJSON *doc)
+{
+	const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(doc, "file_name"));
+	const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(doc, "file_id"));
+	cJSON *size = cJSON_GetObjectItem(doc, "file_size");
+
+	if (!name || !id || !cJSON_IsNumber(size) || size->valuedouble < 1 ||
+	    size->valuedouble > fw_store_capacity()) {
+		tg_send("Не могу принять этот файл (предел 4 МБ)", NULL);
+		return;
+	}
+	s_nonce = esp_random();
+	int msg = tg_send("⬇️ Скачиваю…", NULL);
+
+	led_set(LED_DOWNLOAD);
+	file_ready(msg, name, tg_download(id, (uint32_t)size->valuedouble));
+}
+
+/* ---------- Прошивки из релиза ---------- */
+
+static void do_release_file(int i)
+{
+	if (s_sel < 0 || i < 0 || i >= release_count()) {
+		return;
+	}
+	const rel_file_t *f = release_file(i);
+	char text[192];
+
+	s_nonce = esp_random();
+	snprintf(text, sizeof(text), "⬇️ Скачиваю %s…", f->name);
+	int msg = tg_send(text, NULL);
+
+	led_set(LED_DOWNLOAD);
+	file_ready(msg, f->name, dl_to_store(f->url, f->size));
+}
+
+/* ---------- Смена настроек из чата ---------- */
+
+static void ask_setup(void)
+{
+	s_nonce = esp_random();
+	cJSON *kb = row(NULL, "⚙️ Открыть настройку", 'o', 0);
+
+	row(kb, "🗑 Стереть и открыть", 'e', 0);
+	row(kb, "Отмена", 'n', 0);
+	tg_send("🔧 Смена WiFi или бота\n\n"
+		"Сначала прочитай, потом жми кнопку: после неё я отключусь от Telegram.\n\n"
+		"Как подключиться:\n"
+		"1️⃣ Будь рядом с платой, скопируй токен бота, если меняешь его\n"
+		"2️⃣ Нажми кнопку ниже и подожди, пока светодиод загорится радугой\n"
+		"3️⃣ В настройках WiFi телефона выбери сеть " PORTAL_SSID ", она без пароля\n"
+		"4️⃣ Страница откроется сама. Если нет, набери в браузере http://192.168.4.1\n"
+		"5️⃣ Найди свою сеть, впиши данные и нажми «Сохранить и подключиться»\n"
+		"6️⃣ Верни телефон в обычный WiFi и жди «🟢 Обновлятор на связи»\n\n"
+		"⚙️ Открыть настройку: прежние данные останутся. Без изменений вернусь сам "
+		"через 10 минут.\n\n"
+		"🗑 Стереть и открыть: удалю WiFi, токен и Telegram ID. Без новой настройки "
+		"рядом с платой уже не вернусь.", kb);
+}
+
+static void do_setup(bool erase)
+{
+	s_nonce = esp_random();
+	if (erase && cfg_erase() != ESP_OK) {
+		tg_send("❌ Не получилось стереть настройки", NULL);
+		return;
+	}
+	if (!erase) {
+		cfg_request_portal("");
+	}
+	led_set(LED_SETUP);
+	tg_send(erase ? "🗑 Стёр, отключаюсь. Подключайся к сети " PORTAL_SSID ", шаги выше."
+		      : "⚙️ Отключаюсь. Подключайся к сети " PORTAL_SSID ", шаги выше.", NULL);
+	esp_restart();
 }
 
 static void on_text(const char *t)
@@ -450,8 +586,10 @@ static void on_text(const char *t)
 
 	if (strcmp(t, "/scan") == 0) {
 		do_scan();
-	} else if (strncmp(t, "/name ", 6) == 0) {
-		set_alias(t + 6);
+	} else if (strcmp(t, "/setup") == 0) {
+		ask_setup();
+	} else if (strcmp(t, "/name") == 0 || strncmp(t, "/name ", 6) == 0) {
+		set_alias(t + 5);
 	} else {
 		const fw_info_t *fw = fw_store_get();
 
@@ -459,19 +597,20 @@ static void on_text(const char *t)
 			 "📡 Обновлятор\n"
 			 "Обновляю узлы ZephCore по воздуху\n\n"
 			 "Как обновить узел:\n"
-			 "1️⃣ Пришли мне файл прошивки\n"
+			 "1️⃣ Отправь узлу start ota\n"
+			 "2️⃣ Нажми «Искать» и выбери узел\n"
+			 "3️⃣ Выбери прошивку из релиза или пришли файл:\n"
 			 "      • nRF52: …-OTA-….zip\n"
-			 "      • ESP32-репитер: …-update.bin\n"
-			 "2️⃣ Отправь узлу start ota\n"
-			 "3️⃣ Нажми «Искать» и выбери узел\n\n"
+			 "      • ESP32-репитер: …-update.bin\n\n"
 			 "🏷 Подписать узел из списка:\n"
 			 "      /name 2 Репитер балкон\n\n"
+			 "🔧 Сменить WiFi или бота: /setup\n\n"
 			 "⚠️ Узлам на nRF52 нужен загрузчик OTAFIX. Со штатным обновление "
 			 "по воздуху может не сработать. Поставь его заранее по USB, "
 			 "строго для своей платы.\n\n"
 			 "📦 Файл: %s\n"
 			 "⚙️ Версия: %s",
-			 fw ? fw->name : "ещё не прислан", esp_app_get_description()->version);
+			 fw ? fw->name : "ещё не выбран", esp_app_get_description()->version);
 		cJSON *kb = row(NULL, "🔍 Искать", 's', 0);
 
 		link_row(kb, "🧰 Загрузчики OTAFIX", OTAFIX_URL);
@@ -506,14 +645,24 @@ static void on_callback(cJSON *cb)
 	}
 	if (act == 's') {
 		do_scan();
+	} else if (act == 'd') {
+		do_release_file(i);
 	} else if (act == 'u') {
 		do_self_update();
+	} else if (act == 'o' || act == 'e') {
+		do_setup(act == 'e');
 	} else if (act == 'n') {
 		s_nonce = esp_random();
+		s_sel = -1;
 		tg_send("Отменил", NULL);
 	} else if (i >= 0 && i < s_dev_n) {
 		switch (act) {
 		case 'p': do_pick(i); break;
+		case 'c':
+			s_sel = i;
+			s_nonce = esp_random();
+			ask_flash(0);
+			break;
 		case 'y': do_flash(i); break;
 		case 'b': do_leave(i); break;
 		}
@@ -524,12 +673,90 @@ static bool from_admin(cJSON *obj)
 {
 	cJSON *id = cJSON_GetObjectItem(cJSON_GetObjectItem(obj, "from"), "id");
 
-	return cJSON_IsNumber(id) && (long long)id->valuedouble == ADMIN_ID;
+	return cJSON_IsNumber(id) && (long long)id->valuedouble == cfg()->admin;
+}
+
+/* Новые настройки не подошли: назад на страницу настройки, с причиной. Проверенные ранее
+ * настройки сюда не попадают, иначе выключенный роутер открывал бы точку. */
+static void check_first_try(int64_t started)
+{
+	const char *why = NULL;
+	int st = tg_last_status(), r = net_last_reason();
+
+	if (cfg()->verified) {
+		return;
+	}
+	if (st == 401 || st == 404) {
+		why = "Telegram не принял токен бота, проверь его";
+	} else if (esp_timer_get_time() - started > FIRST_TRY_US) {
+		if (net_wait(0)) {
+			why = "WiFi подключился, но Telegram не отвечает. Проверь интернет";
+		} else if (r == WIFI_REASON_NO_AP_FOUND) {
+			why = "Сеть WiFi не найдена. Проверь имя и что она работает на 2,4 ГГц";
+		} else {
+			why = "Не удалось подключиться к WiFi. Скорее всего, неверный пароль";
+		}
+	}
+	if (why) {
+		ESP_LOGW(TAG, "%s", why);
+		cfg_request_portal(why);
+		esp_restart();
+	}
+}
+
+/* Удержание BOOT 3 секунды открывает страницу настройки. */
+static void button_task(void *arg)
+{
+	int held = 0;
+
+	for (;;) {
+		vTaskDelay(pdMS_TO_TICKS(100));
+		held = gpio_get_level(BOOT_BUTTON) == 0 && !s_busy ? held + 1 : 0;
+		if (held < 30) {
+			continue;
+		}
+		led_set(LED_SETUP);
+		cfg_request_portal("");
+		/* С зажатой BOOT чип может уйти в режим прошивки: ждём отпускания. */
+		while (gpio_get_level(BOOT_BUTTON) == 0) {
+			vTaskDelay(pdMS_TO_TICKS(50));
+		}
+		esp_restart();
+	}
+}
+
+/* Список команд для кнопки «Меню». Виден только в чате с админом. */
+static void set_commands(void)
+{
+	static const struct { const char *cmd, *text; } CMDS[] = {
+		{ "scan", "🔍 Искать узлы и обновить" },
+		{ "name", "🏷 Подписать узел: /name 2 Репитер балкон" },
+		{ "setup", "🔧 Сменить WiFi или бота" },
+		{ "start", "📡 Справка" },
+	};
+	cJSON *b = cJSON_CreateObject(), *root;
+	cJSON *list = cJSON_AddArrayToObject(b, "commands");
+	cJSON *scope = cJSON_AddObjectToObject(b, "scope");
+
+	for (size_t i = 0; i < sizeof(CMDS) / sizeof(CMDS[0]); i++) {
+		cJSON *c = cJSON_CreateObject();
+
+		cJSON_AddStringToObject(c, "command", CMDS[i].cmd);
+		cJSON_AddStringToObject(c, "description", CMDS[i].text);
+		cJSON_AddItemToArray(list, c);
+	}
+	cJSON_AddStringToObject(scope, "type", "chat");
+	cJSON_AddNumberToObject(scope, "chat_id", (double)cfg()->admin);
+	bool ok = tg_call("setMyCommands", b, 15000, &root) != NULL;
+
+	cJSON_Delete(root);
+	ESP_LOGI(TAG, "меню команд: %s", ok ? "готово" : "не получилось");
 }
 
 static void bot_task(void *arg)
 {
 	int64_t offset = 0, last_ok = esp_timer_get_time();
+	const int64_t started = last_ok;
 	bool greeted = false, offline = true;
 
 	for (;;) {
@@ -543,6 +770,7 @@ static void bot_task(void *arg)
 		if (!res) {
 			offline = true;
 			led_set(LED_CONNECTING);
+			check_first_try(started);
 			/* Свежая прошивка без связи: перезагрузка вернёт прежнюю. */
 			if (esp_timer_get_time() - last_ok > OFFLINE_US) {
 				ESP_LOGE(TAG, "нет Telegram 15 минут, перезагрузка");
@@ -557,8 +785,10 @@ static void bot_task(void *arg)
 		}
 		if (!greeted) {
 			greeted = true;
+			cfg_set_verified();
 			esp_ota_mark_app_valid_cancel_rollback();
 			tg_send("🟢 Обновлятор на связи", row(NULL, "🔍 Искать", 's', 0));
+			set_commands();
 		}
 		cJSON *u = cJSON_DetachItemFromArray(res, 0);
 
@@ -595,6 +825,8 @@ static void bot_task(void *arg)
 	}
 }
 
+static void *psram_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
+
 void app_main(void)
 {
 	esp_err_t err = nvs_flash_init();
@@ -605,7 +837,25 @@ void app_main(void)
 	}
 	ESP_ERROR_CHECK(err);
 	ESP_ERROR_CHECK(fw_store_init());
+	/* Ответ GitHub при разборе занимает сотни КБ: деревья JSON держим в PSRAM. */
+	cJSON_InitHooks(&(cJSON_Hooks){ .malloc_fn = psram_malloc, .free_fn = free });
 	led_init();
+
+	char why[160];
+	bool ready = cfg_load(), asked = cfg_take_portal_request(why, sizeof(why));
+	esp_ota_img_states_t st = ESP_OTA_IMG_VALID;
+
+	esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+	if (!ready || asked) {
+		led_set(LED_SETUP);
+		/* Пустая плата ждёт сколько угодно. Свежее обновление без настроек через
+		 * 10 минут перезагрузится, и загрузчик вернёт прежнюю версию. */
+		portal_run(why, ready || st == ESP_OTA_IMG_PENDING_VERIFY);
+	}
+	gpio_set_direction(BOOT_BUTTON, GPIO_MODE_INPUT);
+	gpio_set_pull_mode(BOOT_BUTTON, GPIO_PULLUP_ONLY);
+	xTaskCreate(button_task, "button", 3072, NULL, 4, NULL);
+
 	s_nonce = esp_random();
 	ESP_ERROR_CHECK(net_init());
 	ble_init();

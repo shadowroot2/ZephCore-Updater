@@ -249,6 +249,55 @@ const char *fw_dfu_model(const char *dfu_name)
 	return NULL;
 }
 
+bool fw_name_supported(const char *name)
+{
+	return (strstr(name, "-OTA-") && ends_with(name, ".zip")) ||
+	       (ends_with(name, "-update.bin") && !strstr(name, "-companion"));
+}
+
+void fw_name_label(const char *name, char *out, size_t len)
+{
+	static const struct { const char *key, *text; } ROLES[] = {
+		{ "-repeater", "репитер" }, { "-companion", "компаньон" },
+		{ "-room-server", "сервер комнат" },
+	};
+	char board[40];
+	const char *title = board, *end = strstr(name, "-OTA-");
+
+	snprintf(board, sizeof(board), "%.*s", (int)strcspn(name, "-"), name);
+	for (size_t i = 0; i < COUNT(NRF_BOARDS); i++) {
+		/* Имя загрузчика бывает общим у нескольких плат: тогда название берём из файла. */
+		int same = 0;
+
+		for (size_t k = 0; k < COUNT(NRF_BOARDS); k++) {
+			same += strcmp(NRF_BOARDS[k].dfu, NRF_BOARDS[i].dfu) == 0;
+		}
+		if (strcmp(NRF_BOARDS[i].board, board) == 0 &&
+		    (same == 1 || strcmp(board, "xiao_nrf52840") == 0)) {
+			title = fw_dfu_model(NRF_BOARDS[i].dfu);
+		}
+	}
+	for (size_t i = 0; i < COUNT(ESP_BOARDS); i++) {
+		if (strcmp(ESP_BOARDS[i].board, board) == 0) {
+			title = ESP_BOARDS[i].name;
+		}
+	}
+	for (size_t i = 0; i < COUNT(ROLES); i++) {
+		const char *r = strstr(name, ROLES[i].key);
+
+		if (r) {
+			/* Вариант сборки между ролью и "-OTA-": 433, voice, mama */
+			const char *v = r + strlen(ROLES[i].key);
+			int vlen = end && end > v ? (int)(end - v) : 0;
+
+			snprintf(out, len, "%s · %s%s%.*s", title, ROLES[i].text, vlen ? " " : "",
+				 vlen ? vlen - 1 : 0, vlen ? v + 1 : "");
+			return;
+		}
+	}
+	snprintf(out, len, "%s", title);
+}
+
 board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name)
 {
 	const char *want = NULL;
@@ -263,6 +312,20 @@ board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name)
 	}
 	/* Загрузчик известной, но другой платы - точно чужая. */
 	return fw_dfu_model(dfu_name) ? BOARD_MISMATCH : BOARD_UNKNOWN;
+}
+
+bool fw_name_fits_dfu(const char *name, const char *dfu_name)
+{
+	fw_info_t fw = { 0 };
+
+	snprintf(fw.board, sizeof(fw.board), "%.*s", (int)strcspn(name, "-"), name);
+	return fw_name_supported(name) && ends_with(name, ".zip") &&
+	       fw_match_dfu(&fw, dfu_name) == BOARD_MATCH;
+}
+
+bool fw_name_is_esp(const char *name)
+{
+	return fw_name_supported(name) && ends_with(name, "-update.bin");
 }
 
 board_match_t fw_match_identity(const fw_info_t *fw, const char *board_name)

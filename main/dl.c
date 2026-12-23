@@ -1,0 +1,53 @@
+#include "dl.h"
+#include "fw_store.h"
+
+#include "esp_crt_bundle.h"
+#include "esp_http_client.h"
+
+const char *dl_to_store(const char *url, uint32_t size)
+{
+	static char buf[4096];
+	const char *err = NULL;
+	/* GitHub переадресует на подписанный адрес длиной около 1 КБ: буферы с запасом. */
+	esp_http_client_config_t cfg = {
+		.url = url, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
+		.buffer_size = 4096, .buffer_size_tx = 4096, .user_agent = "zephcore-updater",
+	};
+
+	if (fw_store_begin(size) != ESP_OK) {
+		return "Файл не помещается";
+	}
+	esp_http_client_handle_t c = esp_http_client_init(&cfg);
+
+	for (int hop = 0;; hop++) {
+		if (esp_http_client_open(c, 0) != ESP_OK || esp_http_client_fetch_headers(c) < 0) {
+			err = "Нет связи с сервером";
+			break;
+		}
+		int st = esp_http_client_get_status_code(c);
+
+		if (st == 200) {
+			break;
+		}
+		if (st < 300 || st > 308 || hop == 4 ||
+		    esp_http_client_set_redirection(c) != ESP_OK) {
+			err = "Сервер не отдал файл";
+			break;
+		}
+		esp_http_client_close(c);
+	}
+	while (!err) {
+		int n = esp_http_client_read(c, buf, sizeof(buf));
+
+		if (n == 0) {
+			break; /* недокачку поймает fw_store_finish() */
+		}
+		if (n < 0) {
+			err = "Связь оборвалась при скачивании";
+		} else if (fw_store_write(buf, n) != ESP_OK) {
+			err = "Ошибка записи во flash";
+		}
+	}
+	esp_http_client_cleanup(c);
+	return err;
+}

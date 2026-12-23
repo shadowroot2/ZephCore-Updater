@@ -25,8 +25,16 @@ typedef struct {
 const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *ctx,
 			 fw_info_t *out);
 
+/* Умеем ли заливать файл с таким именем. */
+bool fw_name_supported(const char *name);
+/* Подпись для кнопки: "xiao_nrf52840-repeater-OTA-1.zip" -> "XIAO nRF52840 · репитер". */
+void fw_name_label(const char *name, char *out, size_t len);
 /* Название платы по BLE-имени загрузчика: "4631_DFU" -> "RAK4631"; NULL, если незнакомо. */
 const char *fw_dfu_model(const char *dfu_name);
+/* То же по одному имени файла, до скачивания. Незнакомый загрузчик - false. */
+bool fw_name_fits_dfu(const char *name, const char *dfu_name);
+/* Файл для ESP32-узла. Плату он сообщит только после подключения. */
+bool fw_name_is_esp(const char *name);
 /* Подходит ли прошивка загрузчику с таким BLE-именем (XIAO_DFU). */
 board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name);
 /* Подходит ли прошивка узлу с таким "board" в /identity. */

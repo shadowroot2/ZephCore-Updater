@@ -61,6 +61,27 @@ int main(int argc, char **argv)
 		free(m.d);
 	}
 
+	char l[96];
+
+#define LABEL(n, want) (fw_name_label(n, l, sizeof(l)), assert(!strcmp(l, want)))
+	LABEL("xiao_nrf52840-repeater-OTA-cb056ec58.zip", "XIAO nRF52840 · репитер");
+	LABEL("lilygo_techo-companion-433-OTA-cb056ec58.zip", "LilyGo T-Echo · компаньон 433");
+	LABEL("thinknode_m3-companion-mama-voice-OTA-1.zip", "ThinkNode M3 · компаньон mama-voice");
+	LABEL("wio_tracker_l1_1w-repeater-OTA-1.zip", "wio_tracker_l1_1w · репитер");
+	LABEL("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin", "Heltec V4 · репитер");
+	assert(fw_name_supported("rak4631-repeater-OTA-cb056ec58.zip"));
+	assert(!fw_name_supported("t1000_e_bootloader-0.9.2-OTAFIX2.3-BP1.4_s140_7.3.0.zip"));
+	assert(!fw_name_supported("thinknode_m5-esp32s3-procpu-companion-cb056ec58-update.bin"));
+	assert(!fw_name_supported("rak4631-repeater-cb056ec58.uf2"));
+	assert(fw_name_fits_dfu("xiao_nrf52840-repeater-OTA-1.zip", "XIAO_DFU"));
+	assert(fw_name_fits_dfu("lilygo_techo-companion-433-OTA-1.zip", "LGTE_DFU"));
+	assert(!fw_name_fits_dfu("rak4631-repeater-OTA-1.zip", "XIAO_DFU"));
+	assert(!fw_name_fits_dfu("rak4631-repeater-OTA-1.zip", "NEW_DFU"));
+	assert(!fw_name_fits_dfu("xiao_nrf52840_ble_bootloader-0.9.2_s140_7.3.0.zip", "XIAO_DFU"));
+	assert(!fw_name_fits_dfu("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin", "XIAO_DFU"));
+	assert(fw_name_is_esp("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin"));
+	assert(!fw_name_is_esp("rak4631-repeater-OTA-1.zip"));
+
 	strcpy(fw.board, "xiao_nrf52840");
 	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MATCH);
 	assert(fw_match_dfu(&fw, "TNM6_DFU") == BOARD_MISMATCH);

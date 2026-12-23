@@ -41,6 +41,15 @@ static void led_task(void *arg)
 		int r = 0, g = 0, b = 0, v;
 
 		switch (s_mode) {
+		case LED_SETUP:
+			/* Радуга: круг за 3 с, один цвет плавно перетекает в следующий. */
+			v = ms % 1000 * MAX_LEVEL / 1000;
+			switch (ms / 1000 % 3) {
+			case 0: r = MAX_LEVEL - v, g = v; break;
+			case 1: g = MAX_LEVEL - v, b = v; break;
+			case 2: b = MAX_LEVEL - v, r = v; break;
+			}
+			break;
 		case LED_CONNECTING:
 			r = g = ms % 1000 < 500 ? MAX_LEVEL / 2 : 0;
 			break;

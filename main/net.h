@@ -14,3 +14,5 @@ int net_scan_ota(net_ap_t *out, int max);
 /* Уйти с роутера на точку узла; возврат - net_go_home() в любом случае. */
 bool net_join_ota(const uint8_t bssid[6]);
 void net_go_home(void);
+/* Код последнего отключения (wifi_err_reason_t). */
+int net_last_reason(void);

@@ -1,5 +1,5 @@
 #include "net.h"
-#include "secrets.h"
+#include "cfg.h"
 
 #include <string.h>
 
@@ -16,6 +16,9 @@ static EventGroupHandle_t s_ev;
 #define EV_IP   BIT0
 #define EV_DOWN BIT1
 static volatile bool s_reconnect;
+static volatile int s_reason;
+
+int net_last_reason(void) { return s_reason; }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
@@ -25,6 +28,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 	} else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
 		wifi_event_sta_disconnected_t *d = data;
 
+		s_reason = d->reason;
 		ESP_LOGW(TAG, "отключились, причина %d", d->reason);
 		xEventGroupClearBits(s_ev, EV_IP);
 		xEventGroupSetBits(s_ev, EV_DOWN);
@@ -46,9 +50,10 @@ static void connect_to(const char *ssid, const char *pass, const uint8_t *bssid)
 	}
 	xEventGroupClearBits(s_ev, EV_IP | EV_DOWN);
 
-	strlcpy((char *)c.sta.ssid, ssid, sizeof(c.sta.ssid));
+	/* SSID в 32 байта занимает поле целиком, без нуля в конце. */
+	memcpy(c.sta.ssid, ssid, strnlen(ssid, sizeof(c.sta.ssid)));
 	strlcpy((char *)c.sta.password, pass, sizeof(c.sta.password));
-	c.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA2_PSK : WIFI_AUTH_OPEN;
+	c.sta.threshold.authmode = pass[0] ? WIFI_AUTH_WPA_PSK : WIFI_AUTH_OPEN;
 	if (bssid) {
 		c.sta.bssid_set = true;
 		memcpy(c.sta.bssid, bssid, 6);
@@ -60,19 +65,19 @@ static void connect_to(const char *ssid, const char *pass, const uint8_t *bssid)
 
 esp_err_t net_init(void)
 {
-	wifi_init_config_t cfg = WIFI_INIT_CONFIG_DEFAULT();
+	wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
 
 	s_ev = xEventGroupCreate();
 	ESP_ERROR_CHECK(esp_netif_init());
 	ESP_ERROR_CHECK(esp_event_loop_create_default());
 	esp_netif_create_default_wifi_sta();
-	ESP_ERROR_CHECK(esp_wifi_init(&cfg));
+	ESP_ERROR_CHECK(esp_wifi_init(&wc));
 	ESP_ERROR_CHECK(esp_wifi_set_storage(WIFI_STORAGE_RAM));
 	ESP_ERROR_CHECK(esp_event_handler_register(WIFI_EVENT, ESP_EVENT_ANY_ID, on_event, NULL));
 	ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 	ESP_ERROR_CHECK(esp_wifi_start());
-	connect_to(WIFI_SSID, WIFI_PASS, NULL);
+	connect_to(cfg()->ssid, cfg()->pass, NULL);
 	return ESP_OK;
 }
 
@@ -107,5 +112,5 @@ bool net_join_ota(const uint8_t bssid[6])
 
 void net_go_home(void)
 {
-	connect_to(WIFI_SSID, WIFI_PASS, NULL);
+	connect_to(cfg()->ssid, cfg()->pass, NULL);
 }

@@ -1,6 +1,6 @@
 #include "tg.h"
-#include "fw_store.h"
-#include "secrets.h"
+#include "dl.h"
+#include "cfg.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +12,10 @@
 #include "esp_log.h"
 
 static const char *TAG = "tg";
+static int s_status;
+
+int tg_last_status(void) { return s_status; }
+
 #define RESP_MAX (64 * 1024)
 
 /* URL содержат токен: в лог их не пишем. */
@@ -23,6 +27,7 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 	cJSON *result = NULL;
 
 	*root = NULL;
+	s_status = 0;
 	cJSON_Delete(body);
 	if (!resp) {
 		resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
@@ -31,7 +36,7 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 		free(payload);
 		return NULL;
 	}
-	snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/%s", BOT_TOKEN, method);
+	snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/%s", cfg()->token, method);
 	esp_http_client_config_t cfg = {
 		.url = url, .method = HTTP_METHOD_POST, .timeout_ms = timeout_ms,
 		.crt_bundle_attach = esp_crt_bundle_attach, .buffer_size_tx = 1024,
@@ -43,6 +48,7 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 	if (esp_http_client_open(c, len) == ESP_OK &&
 	    esp_http_client_write(c, payload, len) == len &&
 	    esp_http_client_fetch_headers(c) >= 0) {
+		s_status = esp_http_client_get_status_code(c);
 		int n = esp_http_client_read_response(c, resp, RESP_MAX - 1);
 
 		resp[n > 0 ? n : 0] = 0;
@@ -72,7 +78,7 @@ static cJSON *message(const char *text, cJSON *kb)
 {
 	cJSON *b = cJSON_CreateObject();
 
-	cJSON_AddNumberToObject(b, "chat_id", (double)ADMIN_ID);
+	cJSON_AddNumberToObject(b, "chat_id", (double)cfg()->admin);
 	cJSON_AddStringToObject(b, "text", text);
 	if (kb) {
 		cJSON_AddItemToObject(cJSON_AddObjectToObject(b, "reply_markup"),
@@ -103,10 +109,8 @@ void tg_edit(int msg_id, const char *text, cJSON *kb)
 
 const char *tg_download(const char *file_id, uint32_t size)
 {
-	static char buf[4096];
 	char url[384];
 	cJSON *b = cJSON_CreateObject(), *root;
-	const char *err = NULL;
 
 	cJSON_AddStringToObject(b, "file_id", file_id);
 	cJSON *r = tg_call("getFile", b, 15000, &root);
@@ -116,34 +120,7 @@ const char *tg_download(const char *file_id, uint32_t size)
 		cJSON_Delete(root);
 		return "Telegram не отдал файл";
 	}
-	snprintf(url, sizeof(url), "https://api.telegram.org/file/bot%s/%s", BOT_TOKEN, path);
+	snprintf(url, sizeof(url), "https://api.telegram.org/file/bot%s/%s", cfg()->token, path);
 	cJSON_Delete(root);
-	if (fw_store_begin(size) != ESP_OK) {
-		return "Файл не помещается";
-	}
-
-	esp_http_client_config_t cfg = {
-		.url = url, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
-		.buffer_size_tx = 1024,
-	};
-	esp_http_client_handle_t c = esp_http_client_init(&cfg);
-
-	if (esp_http_client_open(c, 0) != ESP_OK || esp_http_client_fetch_headers(c) < 0 ||
-	    esp_http_client_get_status_code(c) != 200) {
-		err = "Не скачался файл";
-	}
-	while (!err) {
-		int n = esp_http_client_read(c, buf, sizeof(buf));
-
-		if (n == 0) {
-			break; /* недокачку поймает fw_store_finish() */
-		}
-		if (n < 0) {
-			err = "Связь оборвалась при скачивании";
-		} else if (fw_store_write(buf, n) != ESP_OK) {
-			err = "Ошибка записи во flash";
-		}
-	}
-	esp_http_client_cleanup(c);
-	return err;
+	return dl_to_store(url, size);
 }
