@@ -5,7 +5,7 @@
 #include "esp_err.h"
 
 #define OTA_SSID "ZephCore-OTA"
-#define LOCAL_SSID "ZephCore-Standalone"
+#define LOCAL_SSID "ZephCore Updater"
 
 typedef struct { uint8_t bssid[6]; int8_t rssi; } net_ap_t;
 

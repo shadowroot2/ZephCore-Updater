@@ -23,8 +23,8 @@ a{color:var(--acc);font-weight:600}
 [hidden]{display:none!important}
 .show{display:flex;gap:8px;align-items:center;font-weight:400;color:var(--mut)}.show input{width:auto}
 .svc{display:flex;gap:12px;align-items:flex-start;margin:12px 0}.svc input{width:22px;height:22px;flex:none;margin:1px 0}.svc small{margin-top:0;font-weight:400}
-.by{margin:0 0 12px}
-#msg{margin:0 0 14px;color:var(--err);font-weight:600}
+.solo{margin-top:14px}.by{margin:0 0 12px}
+#smsg{margin-top:8px}#msg{margin:0 0 14px}#msg,#smsg{color:var(--err);font-weight:600}
 </style></head><body><main>
 <h1>📡 Обновлятор ZephCore</h1><small class="by">by Shadow<span id="ver"></span></small><p>Подключи его к домашнему WiFi и выбери, как им управлять.</p>
 <div id="msg" role="alert"></div>
@@ -52,9 +52,13 @@ a{color:var(--acc);font-weight:600}
 <label class="show"><input type="checkbox" id="eye2">Показать пароль</label>
 <small>От 8 латинских букв, цифр и знаков. Не ставь пароль, который используешь в другом месте: страница без шифрования.</small>
 <small>Дома: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></small>
-<label for="appass">Пароль сети ZephCore-Standalone</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
+<label for="appass">Пароль сети ZephCore Updater</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
 <small>Она появится, если роутера нет минуту. Адрес в ней: http://192.168.4.1. Пусто: оставить как есть, сначала это zephcore.</small></section>
 <button class="go" id="go">Сохранить и подключиться</button>
+<section class="solo"><h2>🏕 Нет роутера?</h2>
+<button type="button" id="solo">Работать без роутера</button>
+<div id="smsg" role="alert"></div>
+<small>Плата откроет свою сеть ZephCore Updater. WiFi и Telegram заполнять не нужно, только пароль веб-страницы выше.</small></section>
 </form></main>
 <script>
 var $=function(i){return document.getElementById(i)},open=false,saved='';
@@ -93,11 +97,14 @@ $('scan').onclick=function(){
       n.append(e)})
   }).catch(function(){n.textContent='Связь прервалась, попробуй ещё раз'})
   .then(function(){b.disabled=false;b.textContent='🔍 Найти сети'})};
-$('f').onsubmit=function(e){
-  e.preventDefault();var g=$('go');g.disabled=true;g.textContent='Сохраняю…';msg('');
-  fetch('/save',{method:'POST',body:JSON.stringify({ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value})})
+function send(solo){
+  var g=$(solo?'solo':'go'),label=g.textContent;$('go').disabled=$('solo').disabled=true;g.textContent='Сохраняю…';msg('');$('smsg').textContent='';
+  fetch('/save',{method:'POST',body:JSON.stringify({solo:solo,ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value})})
   .then(function(r){return r.json()}).then(function(d){
     if(d.err)throw d.err;
-    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater. Подключись к ней, и страница покажет причину.</p>'
-  }).catch(function(x){msg(typeof x==='string'?x:'Связь прервалась, попробуй ещё раз');g.disabled=false;g.textContent='Сохранить и подключиться'})};
+    if(solo){document.querySelector('main').innerHTML='<h1>🏕 Работаю без роутера</h1><p>Подожди полминуты и подключись к сети <b>ZephCore Updater</b>. Её пароль тот, что в настройке, сначала это zephcore.</p><p>Потом открой <a href="http://192.168.4.1/">http://192.168.4.1</a> и войди с паролем веб-страницы.</p><p>Телефон может предупредить, что в этой сети нет интернета. Останься в ней.</p>';return}
+    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater-Config. Подключись к ней, и страница покажет причину.</p>'
+  }).catch(function(x){var t=typeof x==='string'?x:'Связь прервалась, попробуй ещё раз';if(solo)$('smsg').textContent=t;else msg(t);$('go').disabled=$('solo').disabled=false;g.textContent=label;})}
+$('f').onsubmit=function(e){e.preventDefault();send(false)};
+$('solo').onclick=function(){if(!$('web').checked){$('web').checked=true;svc()}send(true)};
 </script></body></html>

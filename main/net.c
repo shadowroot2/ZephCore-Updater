@@ -71,6 +71,14 @@ static void connect_to(const char *ssid, const char *pass, const uint8_t *bssid)
 	esp_wifi_connect();
 }
 
+/* Домашней сети может не быть: плату настроили для работы без роутера. */
+static void connect_home(void)
+{
+	if (cfg()->ssid[0]) {
+		connect_to(cfg()->ssid, cfg()->pass, NULL);
+	}
+}
+
 esp_err_t net_init(void)
 {
 	wifi_init_config_t wc = WIFI_INIT_CONFIG_DEFAULT();
@@ -85,7 +93,7 @@ esp_err_t net_init(void)
 	ESP_ERROR_CHECK(esp_event_handler_register(IP_EVENT, IP_EVENT_STA_GOT_IP, on_event, NULL));
 	ESP_ERROR_CHECK(esp_wifi_set_mode(WIFI_MODE_STA));
 	ESP_ERROR_CHECK(esp_wifi_start());
-	connect_to(cfg()->ssid, cfg()->pass, NULL);
+	connect_home();
 	return ESP_OK;
 }
 
@@ -128,7 +136,7 @@ int net_scan_ota(net_ap_t *out, int max)
 		n = 0;
 	}
 	if (paused) {
-		connect_to(cfg()->ssid, cfg()->pass, NULL);
+		connect_home();
 	}
 	n = n > max ? max : n;
 	for (int i = 0; i < n; i++) {
@@ -168,7 +176,7 @@ bool net_local_start(void)
 	if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK ||
 	    esp_wifi_set_config(WIFI_IF_AP, &ap) != ESP_OK) {
 		esp_wifi_set_mode(WIFI_MODE_STA); /* не оставляем точку без пароля */
-		connect_to(cfg()->ssid, cfg()->pass, NULL);
+		connect_home();
 		return false;
 	}
 	s_local = true;
@@ -178,7 +186,10 @@ bool net_local_start(void)
 
 bool net_local_try_home(uint32_t ms)
 {
-	connect_to(cfg()->ssid, cfg()->pass, NULL);
+	if (!cfg()->ssid[0]) {
+		return false;
+	}
+	connect_home();
 	if (!net_wait(ms)) {
 		sta_off();
 		return false;
@@ -195,5 +206,5 @@ void net_go_home(void)
 		sta_off();
 		return;
 	}
-	connect_to(cfg()->ssid, cfg()->pass, NULL);
+	connect_home();
 }

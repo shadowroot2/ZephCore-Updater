@@ -48,7 +48,8 @@ bool cfg_load(void)
 	nvs_get_u8(h, "verified", &v);
 	s_cfg.verified = v;
 	nvs_close(h);
-	return s_cfg.ssid[0] && (s_cfg.tg || s_cfg.web) &&
+	/* Без WiFi плата работает через свою сеть, для неё нужна веб-страница. */
+	return (s_cfg.ssid[0] || s_cfg.web) && (s_cfg.tg || s_cfg.web) &&
 	       (!s_cfg.tg || (s_cfg.token[0] && s_cfg.admin > 0)) &&
 	       (!s_cfg.web || s_cfg.web_pass[0]);
 }
@@ -70,7 +71,7 @@ esp_err_t cfg_save(const cfg_t *c)
 	    (err = nvs_set_str(h, "aikey", c->ai_key)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "ai", c->ai)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "svc", c->tg | c->web << 1)) == ESP_OK &&
-	    (err = nvs_set_u8(h, "verified", 0)) == ESP_OK) {
+	    (err = nvs_set_u8(h, "verified", c->verified)) == ESP_OK) {
 		nvs_erase_key(h, "portal");
 		err = nvs_commit(h);
 	}
@@ -126,6 +127,31 @@ esp_err_t cfg_erase(void)
 	}
 	nvs_close(h);
 	return err;
+}
+
+void cfg_request_solo(void)
+{
+	nvs_handle_t h;
+
+	if (nvs_open(NS, NVS_READWRITE, &h) == ESP_OK) {
+		nvs_set_u8(h, "solo", 1);
+		nvs_commit(h);
+		nvs_close(h);
+	}
+}
+
+bool cfg_take_solo(void)
+{
+	nvs_handle_t h;
+
+	if (nvs_open(NS, NVS_READWRITE, &h) != ESP_OK) {
+		return false;
+	}
+	bool solo = nvs_erase_key(h, "solo") == ESP_OK; /* не было ключа - не было и запроса */
+
+	nvs_commit(h);
+	nvs_close(h);
+	return solo;
 }
 
 void cfg_request_portal(const char *err)

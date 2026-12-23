@@ -446,6 +446,7 @@ static esp_err_t state_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
 	cJSON_AddBoolToObject(j, "busy", !peek);
 	cJSON_AddBoolToObject(j, "local", net_local());
+	cJSON_AddBoolToObject(j, "home", cfg()->ssid[0] != 0);
 	cJSON_AddStringToObject(j, "who", WHO[st.who]);
 	cJSON_AddStringToObject(j, "text", st.text);
 	cJSON_AddNumberToObject(j, "pct", st.pct);
@@ -495,7 +496,8 @@ static const char *check_job(const char *act, int i, const char *text)
 		return "Интернета нет, выбери файл с телефона";
 	}
 	if (strcmp(act, "home") == 0) {
-		return net_local() ? NULL : "Обновлятор уже в сети роутера";
+		return !net_local() ? "Обновлятор уже в сети роутера"
+		       : cfg()->ssid[0] ? NULL : "Роутер не настроен, открой настройку";
 	}
 	if (strcmp(act, "setup") == 0 || strcmp(act, "wipe") == 0) {
 		return NULL;

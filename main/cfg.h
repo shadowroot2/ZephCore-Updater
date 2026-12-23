@@ -23,12 +23,15 @@ typedef struct {
 /* Прочитать настройки. false - их нет, нужна страница настройки. */
 bool cfg_load(void);
 const cfg_t *cfg(void);
-/* Сохранить новые настройки (ещё не проверенные) и стереть прошлую ошибку. */
+/* Сохранить настройки и стереть прошлую ошибку. У новых WiFi и бота verified = false. */
 esp_err_t cfg_save(const cfg_t *c);
 void cfg_set_verified(void);
 /* Помощник включён, и ключ есть. */
 bool cfg_ai(void);
 esp_err_t cfg_set_ai(bool on);
+/* При следующем включении сразу открыть свою сеть, не ища роутер. Запрос разовый. */
+void cfg_request_solo(void);
+bool cfg_take_solo(void);
 /* Стереть WiFi, токен, ID и пароль. Подписи узлов остаются. */
 esp_err_t cfg_erase(void);
 

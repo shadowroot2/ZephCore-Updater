@@ -30,6 +30,7 @@
 #include "nvs_flash.h"
 
 static const char *TAG = "main";
+static bool s_solo; /* попросили работать без роутера: сами его не ищем */
 static bool s_pending; /* свежая версия, ещё не признана рабочей */
 #define OTAFIX_URL   "https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest"
 /* В официальном OTAFIX платы M8 нет, загрузчик приложен к релизу ShadoW */
@@ -1028,11 +1029,12 @@ static void local_task(void *arg)
 		if (!net_local()) {
 			if (net_wait(0)) {
 				down = 0;
+				s_solo = false;
 				continue;
 			}
 			down = down ? down : now;
 			/* Новые непроверенные настройки ведут на страницу настройки. */
-			if ((!cfg()->verified && !net_was_up()) || now - down < LOCAL_AFTER_US ||
+			if ((!s_solo && ((!cfg()->verified && !net_was_up()) || now - down < LOCAL_AFTER_US)) ||
 			    !op_try(OP_SYS, 0)) {
 				continue;
 			}
@@ -1050,7 +1052,7 @@ static void local_task(void *arg)
 			esp_restart();
 		}
 		/* Поиск роутера сбивает точку с канала: не мешаем тому, кто работает. */
-		if (now - tried > LOCAL_RETRY_US &&
+		if (!s_solo && now - tried > LOCAL_RETRY_US &&
 		    (net_local_clients() == 0 || web_idle_s() > 180) && op_try(OP_SYS, 0)) {
 			if (net_local_try_home(12000)) {
 				led_set_local(false);
@@ -1243,6 +1245,7 @@ void app_main(void)
 		 * 10 минут перезагрузится, и загрузчик вернёт прежнюю версию. */
 		portal_run(why, ready || s_pending);
 	}
+	s_solo = cfg_take_solo() || !cfg()->ssid[0];
 	gpio_set_direction(BOOT_BUTTON, GPIO_MODE_INPUT);
 	gpio_set_pull_mode(BOOT_BUTTON, GPIO_PULLUP_ONLY);
 	nodes_init(); /* кнопка смотрит на замок */

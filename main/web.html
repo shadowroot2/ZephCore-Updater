@@ -42,7 +42,7 @@ async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringif
 async function act(a,i,text){
   if(sending)return;
   const gen=S.gen;sending=true;err('');draw();
-  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err);else if(a==='setup'||a==='wipe')gone='Обновлятор перешёл в настройку. Подключись к открытой сети ZephCore-Updater, страница откроется сама. Если нет, набери http://192.168.4.1'}
+  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err);else if(a==='setup'||a==='wipe')gone='Обновлятор перешёл в настройку. Подключись к открытой сети ZephCore-Updater-Config, страница откроется сама. Если нет, набери http://192.168.4.1'}
   catch(e){err('Связь прервалась')}
   sending=false;drawn='';await load()}
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
@@ -94,7 +94,8 @@ function draw(){
     s.append(el('p','',S.res),el('button','dim','Понятно',()=>{seen=S.resId;draw()}));a.append(s)}
   if(S.local){
     const s=card('🏕 Автономный режим');
-    s.append(el('p','mut','Роутера нет, работаю через свою сеть.'),el('button','','📶 Подключиться к роутеру',()=>{
+    s.append(el('p','mut',S.home?'Работаю через свою сеть, без роутера.':'Работаю через свою сеть. Чтобы подключить роутер и Telegram, открой настройку внизу страницы.'));
+    if(S.home)s.append(el('button','','📶 Подключиться к роутеру',()=>{
       if(confirm('Если роутер найдётся, эта сеть закроется. Тогда верни телефон в домашний WiFi и открой http://zephcore-updater.local'))act('home')}));a.append(s)}
   if(S.fw&&S.self){
     const s=card('Новая версия обновлятора');s.append(el('p','','📦 '+S.fw),
@@ -137,7 +138,7 @@ function draw(){
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
   u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u);
   const w=card('🔧 Настройка');
-  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: светодиод загорится радугой, подключись к открытой сети ZephCore-Updater.'),
+  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: светодиод загорится радугой, подключись к открытой сети ZephCore-Updater-Config.'),
     el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
     el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}));a.append(w)}
 async function load(){

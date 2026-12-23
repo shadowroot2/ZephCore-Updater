@@ -106,7 +106,7 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "admin", admin);
 	cJSON_AddBoolToObject(j, "token", cfg()->token[0] != 0);
 	/* Пока сервисы не выбирали, предлагаем оба. */
-	cJSON_AddBoolToObject(j, "tg", !cfg()->svc_set || cfg()->tg);
+	cJSON_AddBoolToObject(j, "tg", !cfg()->svc_set || !cfg()->ssid[0] || cfg()->tg);
 	cJSON_AddBoolToObject(j, "web", !cfg()->svc_set || cfg()->web);
 	cJSON_AddBoolToObject(j, "webpass", cfg()->web_pass[0] != 0);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
@@ -176,6 +176,44 @@ static bool ascii(const char *s)
 	return true;
 }
 
+/* Пароли страницы и своей сети. */
+static const char *apply_web(cfg_t *c, const char *wp, const char *ap)
+{
+	if (wp[0]) {
+		if (strlen(wp) < 8 || strlen(wp) > 63 || !ascii(wp)) {
+			return "Пароль страницы должен быть от 8 до 63 латинских букв, цифр и знаков";
+		}
+		strlcpy(c->web_pass, wp, sizeof(c->web_pass));
+	} else if (!c->web_pass[0]) {
+		return "Придумай пароль для веб-страницы";
+	}
+	if (ap[0]) {
+		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {
+			return "Пароль своей сети должен быть от 8 до 63 латинских букв, цифр и знаков";
+		}
+		strlcpy(c->ap_pass, ap, sizeof(c->ap_pass));
+	}
+	return NULL;
+}
+
+/* Работа без роутера: WiFi и бот не нужны, прежние их настройки не трогаем. */
+static const char *apply_solo(cJSON *j)
+{
+	cfg_t c = *cfg();
+	const char *err = apply_web(&c, field(j, "webpass"), field(j, "appass"));
+
+	if (err) {
+		return err;
+	}
+	c.web = true;
+	c.tg = c.tg && c.ssid[0] && c.token[0] && c.admin > 0;
+	if (cfg_save(&c) != ESP_OK) {
+		return "Не сохранилось во flash";
+	}
+	cfg_request_solo();
+	return NULL;
+}
+
 static const char *apply(cJSON *j)
 {
 	cfg_t c = *cfg();
@@ -184,13 +222,17 @@ static const char *apply(cJSON *j)
 	const char *ap = field(j, "appass"), *ai = field(j, "aikey");
 	char *end;
 
+	if (cJSON_IsTrue(cJSON_GetObjectItem(j, "solo"))) {
+		return apply_solo(j);
+	}
+	c.verified = false;
 	c.tg = cJSON_IsTrue(cJSON_GetObjectItem(j, "tg"));
 	c.web = cJSON_IsTrue(cJSON_GetObjectItem(j, "web"));
 	if (!c.tg && !c.web) {
 		return "Включи хотя бы один сервис: Telegram или веб-страницу";
 	}
 	if (!ssid[0] || strlen(ssid) >= sizeof(c.ssid)) {
-		return "Укажи имя сети (до 32 байт)";
+		return "Укажи имя сети (до 32 байт) или выбери «Работать без роутера»";
 	}
 	/* Пустой пароль: для той же сети - прежний, для новой - сеть без пароля. */
 	if (pass[0] || strcmp(ssid, c.ssid) != 0 || cJSON_IsTrue(cJSON_GetObjectItem(j, "open"))) {
@@ -224,19 +266,10 @@ static const char *apply(cJSON *j)
 		}
 		strlcpy(c.ai_key, ai, sizeof(c.ai_key));
 	}
-	if (c.web && wp[0]) {
-		if (strlen(wp) < 8 || strlen(wp) > 63 || !ascii(wp)) {
-			return "Пароль страницы должен быть от 8 до 63 латинских букв, цифр и знаков";
-		}
-		strlcpy(c.web_pass, wp, sizeof(c.web_pass));
-	} else if (c.web && !c.web_pass[0]) {
-		return "Придумай пароль для веб-страницы";
-	}
-	if (c.web && ap[0]) {
-		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {
-			return "Пароль своей сети должен быть от 8 до 63 латинских букв, цифр и знаков";
-		}
-		strlcpy(c.ap_pass, ap, sizeof(c.ap_pass));
+	const char *err = c.web ? apply_web(&c, wp, ap) : NULL;
+
+	if (err) {
+		return err;
 	}
 	return cfg_save(&c) == ESP_OK ? NULL : "Не сохранилось во flash";
 }
