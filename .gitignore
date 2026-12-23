@@ -1,0 +1,9 @@
+build/
+sdkconfig
+sdkconfig.old
+main/secrets.h
+test/fw_pkg_test
+managed_components/
+.DS_Store
+.env
+*.log

@@ -1,0 +1,75 @@
+/* cc -Wall -Wextra -I main test/fw_pkg_test.c main/fw_pkg.c -o test/fw_pkg_test
+ * test/fw_pkg_test <файлы прошивок...> */
+#include "fw_pkg.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+typedef struct { uint8_t *d; uint32_t n; } mem_t;
+
+static bool rd(void *c, uint32_t off, void *buf, uint32_t len)
+{
+	mem_t *m = c;
+
+	if (off > m->n || len > m->n - off) return false;
+	memcpy(buf, m->d + off, len);
+	return true;
+}
+
+int main(int argc, char **argv)
+{
+	fw_info_t fw;
+
+	for (int i = 1; i < argc; i++) {
+		FILE *f = fopen(argv[i], "rb");
+		mem_t m;
+
+		assert(f);
+		fseek(f, 0, SEEK_END);
+		m.n = ftell(f);
+		rewind(f);
+		m.d = malloc(m.n);
+		assert(fread(m.d, 1, m.n, f) == m.n);
+		fclose(f);
+
+		const char *base = strrchr(argv[i], '/') ? strrchr(argv[i], '/') + 1 : argv[i];
+		const char *err = fw_pkg_parse(base, m.n, rd, &m, &fw);
+
+		printf("%-58s %s board=%s size=%u sd=%04x\n", base, err ? err : "OK", fw.board,
+		       (unsigned)fw.img_size, fw.softdevice);
+		if (strstr(base, ".zip")) {
+			assert(!err && fw.kind == FW_NRF_ZIP);
+			/* испорченный байт образа и обрезанный файл обязаны отвергаться */
+			m.d[fw.img_off + fw.img_size / 2] ^= 1;
+			assert(fw_pkg_parse(base, m.n, rd, &m, &fw));
+			m.d[fw.img_off + fw.img_size / 2] ^= 1;
+			for (uint32_t cut = 1; cut < 400; cut++) {
+				mem_t t = { m.d, m.n - cut };
+				assert(fw_pkg_parse(base, t.n, rd, &t, &fw));
+			}
+		} else if (strstr(base, "-update.bin")) {
+			/* тот же образ под именем репитера: проверяем разбор MCUboot */
+			assert(err);
+			assert(!fw_pkg_parse("thinknode_m5-x-repeater-1-update.bin", m.n, rd, &m, &fw));
+			mem_t t = { m.d, m.n / 2 };
+			assert(fw_pkg_parse("thinknode_m5-x-repeater-1-update.bin", t.n, rd, &t, &fw));
+		} else {
+			assert(err);
+		}
+		free(m.d);
+	}
+
+	strcpy(fw.board, "xiao_nrf52840");
+	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MATCH);
+	assert(fw_match_dfu(&fw, "TNM6_DFU") == BOARD_MISMATCH);
+	assert(fw_match_dfu(&fw, "AdaDFU") == BOARD_UNKNOWN);
+	strcpy(fw.board, "gat562_30s");
+	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MISMATCH);
+	strcpy(fw.board, "heltec_wifi_lora32_v4");
+	assert(fw_match_identity(&fw, "Heltec V4") == BOARD_MATCH);
+	assert(fw_match_identity(&fw, "Heltec V4.3") == BOARD_MISMATCH);
+	puts("все проверки прошли");
+	return 0;
+}

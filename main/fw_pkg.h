@@ -1,0 +1,31 @@
+#pragma once
+/* Разбор пакетов прошивок ZephCore. Без зависимостей от ESP-IDF: тестируется на Маке. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+typedef enum { FW_NONE, FW_NRF_ZIP, FW_ESP_BIN, FW_SELF } fw_kind_t;
+typedef enum { BOARD_MATCH, BOARD_MISMATCH, BOARD_UNKNOWN } board_match_t;
+
+/* Чтение куска файла; true при успехе. */
+typedef bool (*fw_read_fn)(void *ctx, uint32_t off, void *buf, uint32_t len);
+
+typedef struct {
+	fw_kind_t kind;
+	char name[96];      /* имя файла */
+	char board[40];     /* первая часть имени: xiao_nrf52840 */
+	uint32_t img_off;   /* где в файле лежит образ */
+	uint32_t img_size;
+	uint8_t dat[64];    /* init-пакет nRF DFU */
+	uint32_t dat_len;
+	uint16_t softdevice;
+} fw_info_t;
+
+/* NULL при успехе, иначе текст ошибки для пользователя. */
+const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *ctx,
+			 fw_info_t *out);
+
+/* Подходит ли прошивка загрузчику с таким BLE-именем (XIAO_DFU). */
+board_match_t fw_match_dfu(const fw_info_t *fw, const char *dfu_name);
+/* Подходит ли прошивка узлу с таким "board" в /identity. */
+board_match_t fw_match_identity(const fw_info_t *fw, const char *board_name);
