@@ -20,3 +20,7 @@ int ble_scan(ble_dev_t *out, int max, uint32_t ms);
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress);
 /* Вывести загрузчик из DFU без прошивки: запустится старое приложение. */
 const char *ble_dfu_leave(const ble_dev_t *dev);
+/* Подождать запуска и проверить: true, если узел снова (или всё ещё) в загрузчике. */
+bool ble_dfu_came_back(const ble_dev_t *dev);
+/* Версия загрузчика из последнего соединения или "". */
+const char *ble_dfu_bootloader(void);

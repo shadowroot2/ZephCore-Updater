@@ -307,7 +307,8 @@ static void do_flash(int i)
 {
 	target_t t = s_dev[i];
 	const char *err;
-	char node[96] = "", text[384];
+	char node[96] = "", text[768];
+	bool not_started = false;
 
 	if (match(&t) == BOARD_MISMATCH) {
 		tg_send("Файл не подходит этому узлу", NULL);
@@ -323,16 +324,28 @@ static void do_flash(int i)
 		s_progress_msg = tg_send("⏳ Подключаюсь по BLE…", NULL);
 		s_progress_at = esp_timer_get_time();
 		err = ble_dfu_flash(&t.ble, on_progress);
+		if (!err) {
+			tg_edit(s_progress_msg, "⏳ Прошивка записана. Проверяю, запустился ли узел…",
+				NULL);
+			led_set(LED_SCAN);
+			not_started = ble_dfu_came_back(&t.ble);
+		}
 	}
-	led_set(err ? LED_ERROR : LED_OK);
-	ESP_LOGI(TAG, "заливка: %s", err ? err : "успех");
-	if (err) {
+	led_set(err || not_started ? LED_ERROR : LED_OK);
+	ESP_LOGI(TAG, "заливка: %s", err ? err : not_started ? "записано, но не запустилось" : "успех");
+	if (not_started) {
+		snprintf(text, sizeof(text),
+			 "⚠️ Прошивка записана и CRC верный, но узел снова в загрузчике.\n"
+			 "Загрузчик: %s\n\nПопробуй «Искать» → «Вернуть без прошивки»: "
+			 "это перезапуск, прошивка останется.",
+			 ble_dfu_bootloader()[0] ? ble_dfu_bootloader() : "версия неизвестна");
+	} else if (err) {
 		snprintf(text, sizeof(text), "❌ %s%s%s\n\n%s", node, node[0] ? ": " : "", err,
 			 t.wifi ? "Точка узла осталась открытой: повтори или отправь stop ota."
 				: "Узел остался в DFU: нажми «Искать» и повтори.");
 	} else {
-		snprintf(text, sizeof(text), "✅ Залито%s%s. Проверь версию через удалённый CLI.",
-			 node[0] ? " в " : "", node);
+		snprintf(text, sizeof(text), "✅ Залито%s%s%s. Проверь версию через удалённый CLI.",
+			 node[0] ? " в " : "", node, t.wifi ? "" : ", узел вышел из режима OTA");
 	}
 	cJSON *kb = row(NULL, "🔍 Искать", 's', 0);
 
@@ -350,13 +363,24 @@ static void do_leave(int i)
 		return;
 	}
 	led_set(LED_FLASH);
-	const char *err = ble_dfu_leave(&s_dev[i].ble);
+	ble_dev_t dev = s_dev[i].ble;
+	const char *err = ble_dfu_leave(&dev);
+	char text[256];
 
+	if (!err) {
+		tg_send("↩️ Отправил сброс, проверяю…", NULL);
+		led_set(LED_SCAN);
+		if (ble_dfu_came_back(&dev)) {
+			snprintf(text, sizeof(text),
+				 "Узел снова в загрузчике: рабочей прошивки в нём нет, залей её заново.\n"
+				 "Загрузчик: %s", ble_dfu_bootloader());
+			err = text;
+		}
+	}
 	led_set(err ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "возврат: %s", err ? err : "успех");
 
-	tg_send(err ? err : "↩️ Отправил сброс. Если заливка не начиналась, узел вернётся на "
-			    "старой прошивке.", NULL);
+	tg_send(err ? err : "✅ Узел вышел из режима OTA", NULL);
 }
 
 static void do_self_update(void)

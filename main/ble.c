@@ -39,14 +39,15 @@ enum { RESP_OK = 1, RESP_BAD_STATE = 2, RESP_LINK_LOST = -1, RESP_TIMEOUT = -2 }
 
 typedef struct { uint8_t len, d[20]; } note_t; /* len == 0: связь потеряна */
 
-static SemaphoreHandle_t s_sync, s_op;
+static SemaphoreHandle_t s_sync, s_op, s_upd;
 static QueueHandle_t s_notes;
 static volatile int s_op_rc;
 static volatile bool s_connected;
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
-static uint16_t s_svc_start, s_svc_end, s_ctrl, s_pkt, s_rev, s_cccd;
+static uint16_t s_svc_start, s_svc_end, s_ctrl, s_pkt, s_rev, s_cccd, s_sc;
 static uint8_t s_own_addr;
 static uint16_t s_revision;
+static char s_boot_ver[48];
 
 static ble_dev_t *s_found;
 static int s_found_n, s_found_max;
@@ -70,7 +71,9 @@ void ble_init(void)
 {
 	s_sync = xSemaphoreCreateBinary();
 	s_op = xSemaphoreCreateBinary();
+	s_upd = xSemaphoreCreateBinary();
 	s_notes = xQueueCreate(16, sizeof(note_t));
+	esp_log_level_set("NimBLE", ESP_LOG_WARN); /* иначе в логе каждый пакет */
 	ESP_ERROR_CHECK(nimble_port_init());
 	ble_hs_cfg.sync_cb = on_sync;
 	ble_att_set_preferred_mtu(247);
@@ -196,6 +199,12 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
 		xQueueSend(s_notes, &n, 0);
 		op_done(BLE_HS_ENOTCONN);
 		break;
+	case BLE_GAP_EVENT_CONN_UPDATE:
+		/* Свой семафор: узел может менять параметры и сам, в любой момент. */
+		if (ev->conn_update.status == 0) {
+			xSemaphoreGive(s_upd);
+		}
+		break;
 	case BLE_GAP_EVENT_NOTIFY_RX:
 		if (ev->notify_rx.attr_handle == s_ctrl) {
 			uint16_t len = 0;
@@ -275,6 +284,30 @@ static int read_cb(uint16_t c, const struct ble_gatt_error *e, struct ble_gatt_a
 	return 0;
 }
 
+static int sc_cb(uint16_t c, const struct ble_gatt_error *e, const struct ble_gatt_chr *ch,
+		 void *arg)
+{
+	if (e->status == 0) {
+		s_sc = ch->val_handle;
+	} else {
+		op_done(e->status == BLE_HS_EDONE ? 0 : e->status);
+	}
+	return 0;
+}
+
+static int ver_cb(uint16_t c, const struct ble_gatt_error *e, struct ble_gatt_attr *a, void *arg)
+{
+	if (e->status == 0) {
+		uint16_t len = 0;
+
+		ble_hs_mbuf_to_flat(a->om, s_boot_ver, sizeof(s_boot_ver) - 1, &len);
+		s_boot_ver[len] = 0;
+	} else {
+		op_done(e->status == BLE_HS_EDONE ? 0 : e->status);
+	}
+	return 0;
+}
+
 static int write_rsp(uint16_t handle, const void *d, uint16_t len)
 {
 	return OP(ble_gattc_write_flat(s_conn, handle, d, len, write_cb, NULL), 10000);
@@ -304,6 +337,53 @@ static void link_close(void)
 	}
 }
 
+/* Обход бага OTAFIX (issue #64). После ACTIVATE загрузчик рвёт связь и параллельно пишет во
+ * flash отметку "приложение рабочее". Обработчик разрыва читает системные атрибуты, и если
+ * клиент их не писал, загрузчик сбрасывается посреди записи: образ цел, а отметки нет.
+ * 1) Пишем Service Changed CCCD, как это делает iOS. */
+static void write_sys_attr(void)
+{
+	const ble_uuid16_t sc = BLE_UUID16_INIT(0x2A05);
+	const uint8_t indicate[2] = { 2, 0 };
+	int rc;
+
+	s_sc = 0;
+	rc = OP(ble_gattc_disc_chrs_by_uuid(s_conn, 1, 0xffff, &sc.u, sc_cb, NULL), 15000);
+	if (rc == 0 && s_sc) {
+		/* У SoftDevice CCCD идёт сразу за значением характеристики. */
+		rc = write_rsp(s_sc + 1, indicate, sizeof(indicate));
+	}
+	ESP_LOGI(TAG, "Service Changed: атрибут %u, результат %d", s_sc, rc);
+}
+
+/* 2) Интервал около секунды: разрыв завершится не раньше следующего сеанса связи, а стирание
+ * и запись страницы занимают около 100 мс. */
+static void slow_link(void)
+{
+	struct ble_gap_upd_params p = {
+		.itvl_min = 800, .itvl_max = 800, .latency = 0, .supervision_timeout = 1000,
+	};
+	struct ble_gap_conn_desc d = { 0 };
+
+	xSemaphoreTake(s_upd, 0);
+	int rc = ble_gap_update_params(s_conn, &p);
+
+	if (rc == 0) {
+		xSemaphoreTake(s_upd, pdMS_TO_TICKS(5000));
+	}
+	ble_gap_conn_find(s_conn, &d);
+	ESP_LOGI(TAG, "интервал связи %u мс, результат %d", d.conn_itvl * 5 / 4, rc);
+}
+
+/* Загрузчик рвёт связь сам. Встречный разрыв мог бы помешать ему сохранить настройки. */
+static void link_wait_close(void)
+{
+	for (int i = 0; i < 120 && s_connected; i++) {
+		vTaskDelay(pdMS_TO_TICKS(100));
+	}
+	link_close();
+}
+
 static const char *link_open(const ble_dev_t *dev)
 {
 	ble_addr_t a = { .type = dev->addr_type };
@@ -312,6 +392,7 @@ static const char *link_open(const ble_dev_t *dev)
 		.supervision_timeout = 400,
 	};
 	const uint8_t on[2] = { 1, 0 };
+	const ble_uuid16_t ver = BLE_UUID16_INIT(0x2A26); /* Firmware Revision */
 
 	memcpy(a.val, dev->addr, 6);
 	s_svc_start = s_svc_end = s_ctrl = s_pkt = s_rev = s_cccd = s_revision = 0;
@@ -339,10 +420,16 @@ static const char *link_open(const ble_dev_t *dev)
 		link_close();
 		return "Узел ещё не в режиме OTA, отправь start ota";
 	}
+	/* Только для диагностики: без версии тоже работаем. */
+	s_boot_ver[0] = 0;
+	(void)OP(ble_gattc_read_by_uuid(s_conn, 1, 0xffff, &ver.u, ver_cb, NULL), 10000);
+	ESP_LOGI(TAG, "загрузчик: %s, ревизия DFU 0x%04x", s_boot_ver, s_revision);
+
 	if (write_rsp(s_cccd, on, sizeof(on)) != 0) {
 		link_close();
 		return "Не включились уведомления DFU";
 	}
+	write_sys_attr();
 	return NULL;
 }
 
@@ -476,8 +563,11 @@ static const char *flash_once(const ble_dev_t *dev, ble_progress_fn progress, bo
 		err = "CRC в узле не сошёлся";
 		goto out;
 	}
+	slow_link();
 	/* Загрузчик рвёт связь сам, ответа на запись может не быть. */
 	(void)CTRL(OP_ACTIVATE);
+	ESP_LOGI(TAG, "образ принят, CRC верный, отправлен запуск");
+	link_wait_close();
 	*again = false;
 out:
 	if (err && s_connected) {
@@ -513,6 +603,24 @@ const char *ble_dfu_leave(const ble_dev_t *dev)
 		return err;
 	}
 	(void)CTRL(OP_RESET);
-	link_close();
+	link_wait_close();
 	return NULL;
 }
+
+bool ble_dfu_came_back(const ble_dev_t *dev)
+{
+	static ble_dev_t found[12];
+
+	vTaskDelay(pdMS_TO_TICKS(10000));
+	int n = ble_scan(found, 12, 6000);
+
+	for (int i = 0; i < n; i++) {
+		if (found[i].dfu && memcmp(found[i].addr, dev->addr, 6) == 0) {
+			ESP_LOGW(TAG, "узел снова в загрузчике");
+			return true;
+		}
+	}
+	return false;
+}
+
+const char *ble_dfu_bootloader(void) { return s_boot_ver; }

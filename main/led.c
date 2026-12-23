@@ -48,7 +48,7 @@ static void led_task(void *arg)
 			g = ms % 3000 < 80 ? MAX_LEVEL / 3 : 0;
 			break;
 		case LED_DOWNLOAD:
-			g = b = breathe(ms, 1200) / 2;
+			r = g = b = breathe(ms, 1200) / 2;
 			break;
 		case LED_SCAN:
 			b = breathe(ms, 1600);
