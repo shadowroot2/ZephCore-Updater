@@ -2,3 +2,5 @@ dependencies:
   idf: ">=6.0"
   espressif/cjson: "^1.7.18"
   espressif/led_strip: "^3.0.0"
+  joltwallet/littlefs: "^1.20.0"
+  espressif/mdns: "^1.8.0"

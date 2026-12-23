@@ -73,6 +73,12 @@ int main(int argc, char **argv)
 	assert(!fw_name_supported("t1000_e_bootloader-0.9.2-OTAFIX2.3-BP1.4_s140_7.3.0.zip"));
 	assert(!fw_name_supported("thinknode_m5-esp32s3-procpu-companion-cb056ec58-update.bin"));
 	assert(!fw_name_supported("rak4631-repeater-cb056ec58.uf2"));
+	assert(fw_self_version("zephcore-updater-1.12.0.bin", l, sizeof(l)) && !strcmp(l, "1.12.0"));
+	assert(!fw_self_version("zephcore-updater.bin", l, sizeof(l)));
+	assert(!fw_self_version("zephcore-updater-1.2.0.bin.sig", l, sizeof(l)));
+	assert(!fw_self_version("rak4631-repeater-OTA-1.zip", l, sizeof(l)));
+	assert(fw_ver_newer("1.10.0", "1.9.9") && fw_ver_newer("2.0.0", "1.9.9"));
+	assert(!fw_ver_newer("1.1.0", "1.1.0") && !fw_ver_newer("1.0.9", "1.1.0"));
 	assert(fw_name_fits_dfu("xiao_nrf52840-repeater-OTA-1.zip", "XIAO_DFU"));
 	assert(fw_name_fits_dfu("lilygo_techo-companion-433-OTA-1.zip", "LGTE_DFU"));
 	assert(!fw_name_fits_dfu("rak4631-repeater-OTA-1.zip", "XIAO_DFU"));

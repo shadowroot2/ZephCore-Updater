@@ -14,26 +14,32 @@
 static const char *TAG = "tg";
 static int s_status;
 
+static volatile bool s_online;
+
 int tg_last_status(void) { return s_status; }
+bool tg_online(void) { return s_online; }
+void tg_set_online(bool on) { s_online = on; }
 
 #define RESP_MAX (64 * 1024)
 
-/* URL содержат токен: в лог их не пишем. */
+/* Зовут две задачи сразу (бот ждёт сообщений, веб шлёт отчёт), поэтому буфер свой у
+ * каждого вызова. URL содержат токен: в лог их не пишем. */
 cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 {
-	static char *resp;
+	char *resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
+	bool poll = strcmp(method, "getUpdates") == 0;
 	char url[160];
 	char *payload = cJSON_PrintUnformatted(body);
 	cJSON *result = NULL;
 
 	*root = NULL;
-	s_status = 0;
-	cJSON_Delete(body);
-	if (!resp) {
-		resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
+	if (poll) {
+		s_status = 0;
 	}
+	cJSON_Delete(body);
 	if (!payload || !resp) {
 		free(payload);
+		free(resp);
 		return NULL;
 	}
 	snprintf(url, sizeof(url), "https://api.telegram.org/bot%s/%s", cfg()->token, method);
@@ -48,7 +54,9 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 	if (esp_http_client_open(c, len) == ESP_OK &&
 	    esp_http_client_write(c, payload, len) == len &&
 	    esp_http_client_fetch_headers(c) >= 0) {
-		s_status = esp_http_client_get_status_code(c);
+		if (poll) {
+			s_status = esp_http_client_get_status_code(c);
+		}
 		int n = esp_http_client_read_response(c, resp, RESP_MAX - 1);
 
 		resp[n > 0 ? n : 0] = 0;
@@ -66,6 +74,7 @@ cJSON *tg_call(const char *method, cJSON *body, int timeout_ms, cJSON **root)
 		ESP_LOGW(TAG, "%s: нет связи", method);
 	}
 	esp_http_client_cleanup(c);
+	free(resp);
 	free(payload);
 	if (!result) {
 		cJSON_Delete(*root);
@@ -98,13 +107,15 @@ int tg_send(const char *text, cJSON *kb)
 	return msg;
 }
 
-void tg_edit(int msg_id, const char *text, cJSON *kb)
+bool tg_edit(int msg_id, const char *text, cJSON *kb)
 {
 	cJSON *b = message(text, kb), *root;
 
 	cJSON_AddNumberToObject(b, "message_id", msg_id);
-	tg_call("editMessageText", b, 15000, &root);
+	bool ok = tg_call("editMessageText", b, 15000, &root) != NULL;
+
 	cJSON_Delete(root);
+	return ok;
 }
 
 const char *tg_download(const char *file_id, uint32_t size)

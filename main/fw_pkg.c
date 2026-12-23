@@ -249,6 +249,33 @@ const char *fw_dfu_model(const char *dfu_name)
 	return NULL;
 }
 
+bool fw_self_version(const char *name, char *out, size_t len)
+{
+	unsigned a, b, c;
+	int end = 0;
+
+	if (sscanf(name, "zephcore-updater-%3u.%3u.%3u.bin%n", &a, &b, &c, &end) != 3 || !end ||
+	    name[end]) {
+		return false;
+	}
+	snprintf(out, len, "%u.%u.%u", a, b, c);
+	return true;
+}
+
+bool fw_ver_newer(const char *a, const char *b)
+{
+	unsigned x[3] = { 0 }, y[3] = { 0 };
+
+	sscanf(a, "%u.%u.%u", &x[0], &x[1], &x[2]);
+	sscanf(b, "%u.%u.%u", &y[0], &y[1], &y[2]);
+	for (int i = 0; i < 3; i++) {
+		if (x[i] != y[i]) {
+			return x[i] > y[i];
+		}
+	}
+	return false;
+}
+
 bool fw_name_supported(const char *name)
 {
 	return (strstr(name, "-OTA-") && ends_with(name, ".zip")) ||

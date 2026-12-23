@@ -5,6 +5,7 @@
 #include "esp_err.h"
 
 #define OTA_SSID "ZephCore-OTA"
+#define LOCAL_SSID "ZephCore-Standalone"
 
 typedef struct { uint8_t bssid[6]; int8_t rssi; } net_ap_t;
 
@@ -14,5 +15,13 @@ int net_scan_ota(net_ap_t *out, int max);
 /* Уйти с роутера на точку узла; возврат - net_go_home() в любом случае. */
 bool net_join_ota(const uint8_t bssid[6]);
 void net_go_home(void);
+/* Был ли адрес от роутера хоть раз после включения. */
+bool net_was_up(void);
+/* Автономный режим: своя сеть LOCAL_SSID с паролем cfg()->ap_pass, роутер не ищем. */
+bool net_local(void);
+bool net_local_start(void);
+int net_local_clients(void);
+/* Поискать роутер ms миллисекунд. Нашёлся - своя сеть закрывается. */
+bool net_local_try_home(uint32_t ms);
 /* Код последнего отключения (wifi_err_reason_t). */
 int net_last_reason(void);

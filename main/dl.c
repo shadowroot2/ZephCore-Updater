@@ -3,8 +3,10 @@
 
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
-const char *dl_to_store(const char *url, uint32_t size)
+static const char *dl_once(const char *url, uint32_t size)
 {
 	static char buf[4096];
 	const char *err = NULL;
@@ -50,4 +52,23 @@ const char *dl_to_store(const char *url, uint32_t size)
 	}
 	esp_http_client_cleanup(c);
 	return err;
+}
+
+const char *dl_to_store(const char *url, uint32_t size)
+{
+	const char *err = NULL;
+
+	if (size == 0 || size > fw_store_capacity()) {
+		return "Файл не помещается";
+	}
+	for (int k = 0; k < 3; k++) {
+		if (k) {
+			vTaskDelay(pdMS_TO_TICKS(2000));
+		}
+		err = dl_once(url, size);
+		if (!err && fw_store_complete()) {
+			return NULL;
+		}
+	}
+	return err ? err : "Файл скачан не полностью";
 }

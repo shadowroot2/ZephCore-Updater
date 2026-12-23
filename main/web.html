@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Обновлятор ZephCore</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f5f7;--card:#fff;--fg:#17202a;--mut:#5d6975;--line:#d4dae0;--acc:#0a6e5c;--err:#b3261e}
+@media(prefers-color-scheme:dark){:root{--bg:#11161b;--card:#1b232b;--fg:#e8edf1;--mut:#9aa7b3;--line:#35414c;--acc:#3fbf9f;--err:#ff8a80}}
+*{box-sizing:border-box}[hidden]{display:none!important}
+body{margin:0;background:var(--bg);color:var(--fg);font:16px/1.45 system-ui,sans-serif}
+main{max-width:560px;margin:0 auto;padding:20px 16px 40px}
+header{display:flex;justify-content:space-between;align-items:baseline;gap:12px;margin-bottom:14px}
+h1{font-size:1.5rem;margin:0}.by{display:block;font-size:.85rem;font-weight:400}h2{font-size:1.05rem;margin:0 0 12px}h3{font-size:.95rem;margin:18px 0 8px;color:var(--mut)}
+p{margin:0 0 12px;white-space:pre-line;overflow-wrap:anywhere}small,.mut{color:var(--mut)}
+section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
+section.bad{border-color:var(--err)}
+input{width:100%;padding:12px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px;margin-bottom:12px}
+button{display:block;width:100%;padding:12px;margin-top:8px;font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--acc);background:none;color:var(--acc);cursor:pointer;overflow-wrap:anywhere}
+button.go{background:var(--acc);color:var(--card)}button.dim{border-color:var(--line);color:var(--fg);font-weight:400}button:disabled{opacity:.5;cursor:default}
+input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+.node{text-align:left;color:var(--fg);border-color:var(--line)}.node[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.node small{display:block;font-weight:400;padding-left:1.7em}
+.file{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file small{display:block}.file button{width:auto;margin:0;flex:none}
+.idle{padding:6px 0;margin:0}.idle small{display:block;padding-left:1.7em}
+progress{width:100%;height:12px;accent-color:var(--acc)}
+#err{color:var(--err);font-weight:600}
+</style></head><body><main>
+<header><h1>📡 Обновлятор ZephCore<small class="by">by Shadow</small></h1><small id="ver"></small></header>
+<p id="err" role="alert"></p>
+<form id="login" hidden><section><h2>Вход</h2>
+<input id="pass" type="password" autocomplete="current-password" aria-label="Пароль" placeholder="Пароль" required>
+<button class="go">Войти</button></section></form>
+<section id="work" aria-live="polite" hidden><h2 id="who"></h2><p id="wtext"></p><progress id="bar" max="100"></progress></section>
+<div id="app"></div>
+<input id="file" type="file" accept=".zip,.bin" hidden>
+</main>
+<script>
+const $=i=>document.getElementById(i);
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0;
+function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
+function err(t){$('err').textContent=t||''}
+async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
+async function act(a,i,text){
+  if(sending)return;
+  const gen=S.gen;sending=true;err('');draw();
+  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err)}
+  catch(e){err('Связь прервалась')}
+  sending=false;drawn='';await load()}
+function pick(l){toLib=l===true;$('file').value='';$('file').click()}
+$('file').onchange=()=>{
+  const f=$('file').files[0];if(!f)return;
+  if(f.size>S.cap)return err('Файл больше 2 МБ');
+  err('');up=0;draw();
+  const x=new XMLHttpRequest();
+  x.open('POST','/api/upload?name='+encodeURIComponent(f.name)+(toLib?'&save=1':''));
+  x.upload.onprogress=e=>{up=Math.round(e.loaded*100/e.total);draw()};
+  x.onload=()=>{up=null;try{err(JSON.parse(x.responseText).err)}catch(e){err('Файл не загрузился')}drawn='';load()};
+  x.onerror=()=>{up=null;drawn='';err('Связь прервалась, файл не загрузился');load()};
+  x.send(f)};
+$('login').onsubmit=async e=>{
+  e.preventDefault();
+  try{const d=await post('/api/login',{pass:$('pass').value});err(d.err);if(!d.err){$('pass').value='';$('login').hidden=true;load()}}
+  catch(e){err('Связь прервалась')}};
+function mb(n){return n<1e6?Math.round(n/1024)+' КБ':(n/1048576).toFixed(1).replace('.',',')+' МБ'}
+function library(a){
+  if(!S.libOk)return;
+  const c=card('💾 Прошивки в памяти');c.append(el('p','mut',S.libSum));
+  if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.'));
+  S.lib.forEach((f,i)=>{
+    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)));
+    const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
+    const z=el('button','dim',f.star?'⭐':'☆',()=>act('star',i));z.setAttribute('aria-label','Для автопрошивки: '+f.file);z.setAttribute('aria-pressed',f.star);
+    d.append(n,z,b);c.append(d)});
+  if(!S.local){
+    c.append(el('button','','📥 Сохранить весь релиз',()=>act('saveall')));
+    c.append(el('button','','📥 Выбрать из релиза',()=>{relOpen=!relOpen||!S.rel;if(relOpen&&!S.rel)act('release');else draw()}));
+    if(relOpen&&S.rel){
+      c.append(el('h3','',S.rel));
+      S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label,()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
+  c.append(el('button','','📎 Загрузить свой файл',()=>pick(true)));a.append(c)}
+function card(title){const s=el('section');if(title)s.append(el('h2','',title));return s}
+function draw(){
+  if(!S)return;
+  const busy=up!=null||S.busy;
+  $('ver').textContent=(S.local?'🏕 автономно · ':'')+'версия '+S.ver;
+  $('work').hidden=!(up!=null||S.busy&&S.text);
+  $('who').textContent=up==null&&S.who==='tg'?'Работа из Telegram':up==null&&S.who==='btn'?'Автопрошивка по кнопке':'Идёт работа';
+  $('wtext').textContent=up!=null?'⬆️ Загружаю файл… '+up+' %':S.text+(S.pct>=0?' '+S.pct+' %':'');
+  const p=up!=null?up:S.pct;if(p>=0)$('bar').value=p;else $('bar').removeAttribute('value');
+  const key=JSON.stringify([S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
+  if(key===drawn)return;drawn=key;
+  const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
+  if(!busy&&S.res&&S.resId!==seen){
+    const s=card(S.resWho==='tg'?'Итог работы из Telegram':S.resWho==='btn'?'Итог автопрошивки':'Итог');if(!S.resOk)s.className='bad';
+    s.append(el('p','',S.res),el('button','dim','Понятно',()=>{seen=S.resId;draw()}));a.append(s)}
+  if(S.local){
+    const s=card('🏕 Автономный режим');
+    s.append(el('p','mut','Роутера нет, работаю через свою сеть.'),el('button','','📶 Подключиться к роутеру',()=>{
+      if(confirm('Если роутер найдётся, эта сеть закроется. Тогда верни телефон в домашний WiFi и открой http://zephcore-updater.local'))act('home')}));a.append(s)}
+  if(S.fw&&S.self){
+    const s=card('Новая версия обновлятора');s.append(el('p','','📦 '+S.fw),
+      el('button','go','Обновить обновлятор',()=>{if(confirm('Поставить эту версию? Обновлятор перезагрузится, входить придётся заново.'))act('self')}));a.append(s)}
+  const n=S.nodes||[],s=card('Узлы рядом');
+  n.forEach((x,i)=>{
+    if(i===0&&x.ready)s.append(el('h3','','🚀 Ждут прошивку'));
+    if(!x.ready&&(i===0||n[i-1].ready))s.append(el('h3','','💤 В обычном режиме'));
+    const e=x.ready?el('button','node',x.dot+' '+x.name,()=>{sel=sel===i?-1:i;err('');draw()}):el('p','idle',x.dot+' '+x.name);
+    if(x.ready)e.setAttribute('aria-pressed',sel===i);
+    if(x.info)e.append(el('small','',x.info));s.append(e)});
+  if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Искать».'));
+  else if(!n[0].ready)s.append(el('p','mut','Чтобы прошить узел, отправь ему start ota и ищи снова.'));
+  s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Искать',()=>act('scan')));a.append(s);
+  const x=n[sel];
+  if(x){
+    const c=card('Прошивка для '+x.name);
+    if(S.fw&&!S.self){
+      if(x.fit===1)c.append(el('p','','⛔ '+S.fw+'\nне подходит этому узлу.'));
+      else c.append(el('p','','✅ Файл проверен: '+S.fw+(x.fit===2?'\n⚠️ Загрузчик незнакомый, плату проверить не могу.':x.wifi?'\nПлату проверю после подключения, перед заливкой.':'')),
+        el('button','go','Залить в '+x.name,()=>{if(confirm('Залить '+S.fw+' в '+x.name+'?'))act('flash',sel)}));
+      if(S.libOk&&!S.saved)c.append(el('button','dim','💾 Сохранить файл в память',()=>act('save')))}
+    if(x.lib.length){
+      c.append(el('h3','','💾 Из памяти'));
+      x.lib.forEach(k=>c.append(el('button','dim',S.lib[k].file,()=>act('load',k))))}
+    if(S.local)c.append(el('p','mut','Интернета нет: релиз недоступен. Возьми прошивку из памяти или выбери файл с телефона.'));
+    else if(S.rel){
+      c.append(el('h3','','📥 '+S.rel));
+      x.rel.forEach(f=>{const b=el('button','dim',f.label,()=>act('get',f.k));b.title=f.file;c.append(b)});
+      if(!x.rel.length)c.append(el('p','mut','Для этого узла в релизе ничего нет.'))
+    }else c.append(el('button','','📥 Из последнего релиза',()=>act('release')));
+    c.append(el('button','','📎 Выбрать файл',pick));
+    c.append(el('button','dim','🏷 Подписать узел',()=>{const t=prompt('Имя узла',x.name);if(t&&t.trim())act('alias',sel,t.trim())}));
+    if(!x.wifi)c.append(el('button','dim','↩️ Вернуть без прошивки',()=>{if(confirm('Вывести узел из OTA на старую прошивку?'))act('leave',sel)}));
+    a.append(c)}
+  library(a);
+  const u=card('⚙️ Обновлятор');
+  u.append(el('p','mut','Прошивка этой платы, версия '+S.ver+(S.upd?'\n🆕 Вышла версия '+S.upd:S.checked?', последняя':'')));
+  if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
+  if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
+  u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u)}
+async function load(){
+  try{
+    const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
+    const r=await fetch('/api/state',{signal:c.signal});
+    if(r.status===401){clearTimeout(t);S=null;drawn='';$('app').textContent='';$('work').hidden=true;$('login').hidden=false;lost=0;return}
+    const d=await r.json();clearTimeout(t);
+    if(lost>1)err('');lost=0;
+    if(seen==null)seen=d.resId; /* старый итог при открытии не показываем */
+    if(d.resId<seen)seen=0;
+    /* пока идёт работа, списков в ответе нет: держим прежние */
+    S=d.busy&&S?Object.assign({},S,d):d;
+    if(d.scan!=null&&d.scan!==scan){scan=d.scan;sel=-1}
+    draw()
+  }catch(e){if(++lost===2)err(S&&S.local?'Связь пропала. Если обновлятор нашёл роутер, верни телефон в домашний WiFi и открой http://zephcore-updater.local':'Нет связи с обновлятором, жду…')}}
+let going=false;
+async function loop(){
+  if(!going&&up==null&&!sending&&$('login').hidden&&!document.hidden){going=true;await load();going=false}
+  setTimeout(loop,S&&S.busy?1000:2500)}
+loop();
+</script></body></html>

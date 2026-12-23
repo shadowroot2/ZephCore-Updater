@@ -18,6 +18,13 @@ static led_strip_handle_t s_led[NPINS];
 static volatile led_mode_t s_mode = LED_CONNECTING;
 static volatile int64_t s_since;
 
+static volatile bool s_local;
+static volatile led_hold_t s_hold;
+
+void led_hold(led_hold_t h) { s_hold = h; }
+
+void led_set_local(bool on) { s_local = on; }
+
 void led_set(led_mode_t mode)
 {
 	s_since = esp_timer_get_time();
@@ -54,7 +61,11 @@ static void led_task(void *arg)
 			r = g = ms % 1000 < 500 ? MAX_LEVEL / 2 : 0;
 			break;
 		case LED_IDLE:
-			g = ms % 3000 < 80 ? MAX_LEVEL / 3 : 0;
+			if (s_local) {
+				g = b = ms % 2000 < 400 ? MAX_LEVEL / 2 : 0;
+			} else {
+				g = ms % 3000 < 80 ? MAX_LEVEL / 3 : 0;
+			}
 			break;
 		case LED_DOWNLOAD:
 			r = g = b = breathe(ms, 1200) / 2;
@@ -76,6 +87,18 @@ static void led_task(void *arg)
 		}
 		if ((s_mode == LED_OK || s_mode == LED_ERROR) && ms > 10000) {
 			led_set(LED_IDLE);
+		}
+		if (s_hold != HOLD_NONE) {
+			bool on = esp_timer_get_time() / 1000 % 200 < 100;
+
+			r = g = b = 0;
+			if (s_hold == HOLD_PRESSED) {
+				r = g = b = MAX_LEVEL / 2;
+			} else if (s_hold == HOLD_AUTO) {
+				b = on ? MAX_LEVEL : 0;
+			} else {
+				r = on ? MAX_LEVEL : 0;
+			}
 		}
 		if (r != lr || g != lg || b != lb) {
 			for (size_t i = 0; i < NPINS; i++) {

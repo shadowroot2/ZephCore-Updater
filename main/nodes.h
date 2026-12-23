@@ -1,0 +1,80 @@
+#pragma once
+/* Узлы рядом и работа с ними. Общая часть для бота и веб-страницы. */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#include "ble.h"
+#include "fw_pkg.h"
+#include "net.h"
+
+#define MAX_DEV 12
+
+typedef struct {
+	bool wifi;
+	ble_dev_t ble;
+	net_ap_t ap;
+} target_t;
+
+void nodes_init(void);
+
+/* Замок: поиском, файлом и заливкой одновременно занят кто-то один. */
+typedef enum { OP_SYS, OP_BOT, OP_WEB, OP_BTN } op_who_t;
+bool op_try(op_who_t who, uint32_t wait_ms);
+void op_end(void);
+bool op_active(void);
+/* Коротко заглянуть в данные, не считаясь работой. */
+bool op_peek(void);
+void op_unpeek(void);
+
+/* Что сейчас делается и чем кончилось прошлое дело: одно на всех, кто бы его ни начал. */
+typedef struct {
+	op_who_t who;
+	char text[160];   /* пусто - ничего заметного не происходит */
+	int pct;          /* -1 - без процентов */
+	op_who_t res_who;
+	bool res_ok;
+	uint32_t res_id;  /* растёт с каждым итогом */
+	char res[640];
+} op_status_t;
+void op_status(int pct, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+void op_result(bool ok, const char *text);
+void op_get_status(op_status_t *out);
+
+/* Номер состояния. Кнопки действуют, только пока он тот же: после нового поиска,
+ * файла или перезагрузки старая кнопка ничего не прошьёт. */
+uint32_t core_gen(void);
+void core_touch(void);
+
+/* Поиск около 10 секунд. Возвращает, сколько узлов ждут прошивку: они первые в списке. */
+int nodes_scan(void);
+uint32_t nodes_scan_id(void);
+int nodes_count(void);
+const target_t *node_get(int i);
+bool node_ready(const target_t *t);
+const char *node_dot(const target_t *t);
+/* name - подпись или имя из эфира, info - подробности, может быть пустой */
+void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen);
+bool node_set_alias(int i, const char *alias);
+/* Подходит ли узлу скачанный файл. */
+board_match_t node_match(const target_t *t);
+/* Подходит ли файл релиза с таким именем. */
+bool node_fits_name(const target_t *t, const char *file);
+
+/* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск */
+#define NODE_CHECK (-1)
+typedef void (*node_progress_fn)(int pct);
+/* Залить скачанный файл / вывести из OTA. out - итог для человека. */
+bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
+bool node_leave(int i, node_progress_fn cb, char *out, size_t len);
+
+/* Файл записан в fw_store (или нет, тогда err): проверить. NULL, если годится. */
+const char *core_file_done(const char *name, const char *err);
+/* Поставить себе скачанную версию. NULL при успехе, потом нужна перезагрузка. */
+const char *core_self_update(void);
+
+/* Скачать новую версию из релиза и поставить. NULL при успехе, потом нужна перезагрузка. */
+const char *core_self_release(void);
+
+/* Битый UTF-8 из эфира заменить на "?". */
+void utf8_clean(char *s);

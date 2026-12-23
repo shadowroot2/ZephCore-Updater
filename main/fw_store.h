@@ -11,6 +11,12 @@ esp_err_t fw_store_write(const void *data, uint32_t len);
 const char *fw_store_finish(const char *name);
 /* NULL, если проверенной прошивки нет. */
 const fw_info_t *fw_store_get(void);
+bool fw_store_complete(void); /* записано столько, сколько обещали */
+/* Забыть скачанное. */
+void fw_store_clear(void);
+/* Файл целиком, а не только образ внутри него. */
+uint32_t fw_store_size(void);
+esp_err_t fw_store_read_raw(uint32_t off, void *buf, uint32_t len);
 /* Чтение образа (смещение от его начала). */
 esp_err_t fw_store_read(uint32_t off, void *buf, uint32_t len);
 /* Записать образ в свой второй слот и сделать загрузочным. NULL при успехе. */

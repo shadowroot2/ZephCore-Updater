@@ -5,12 +5,14 @@
 #include <string.h>
 
 #include "cJSON.h"
+#include "esp_app_desc.h"
 #include "esp_crt_bundle.h"
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
 
 #define API_URL  "https://api.github.com/repos/shadowroot2/ZephCore/releases/latest"
+#define SELF_URL "https://api.github.com/repos/shadowroot2/ZephCore-Updater/releases/latest"
 #define RESP_MAX (512 * 1024) /* ответ на 39 файлов - 80 КБ */
 #define MAX_FILES 40
 
@@ -45,21 +47,18 @@ static void collect(cJSON *assets, bool repeaters)
 	}
 }
 
-const char *release_fetch(void)
+/* Ответ GitHub о релизе; *out освободить cJSON_Delete(). NULL при успехе. */
+static const char *get_release(const char *url, cJSON **out)
 {
 	const char *err = NULL;
 	esp_http_client_config_t cfg = {
-		.url = API_URL, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
+		.url = url, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
 		.buffer_size = 4096, .user_agent = "zephcore-updater",
 	};
 	char *resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
 
-	s_n = 0;
-	if (!s_files) {
-		s_files = heap_caps_calloc(MAX_FILES, sizeof(*s_files), MALLOC_CAP_SPIRAM);
-	}
-	if (!resp || !s_files) {
-		heap_caps_free(resp);
+	*out = NULL;
+	if (!resp) {
 		return "Не хватило памяти";
 	}
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
@@ -74,26 +73,83 @@ const char *release_fetch(void)
 		resp[n > 0 ? n : 0] = 0;
 		if (st == 403 || st == 429) {
 			err = "GitHub просит подождать: слишком много запросов за час";
+		} else if (st == 404) {
+			err = "Релизов пока нет";
 		} else if (st != 200) {
 			err = "GitHub не отдал релиз";
-		} else {
-			cJSON *j = cJSON_Parse(resp);
-			const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
-			cJSON *assets = cJSON_GetObjectItem(j, "assets");
-
-			if (!t || !t[0]) {
-				t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tag_name"));
-			}
-			snprintf(s_title, sizeof(s_title), "%s", t ? t : "Последний релиз");
-			collect(assets, true); /* репитеры первыми */
-			collect(assets, false);
-			err = !j ? "Не разобрал ответ GitHub"
-			      : s_n ? NULL : "В релизе нет подходящих прошивок";
-			cJSON_Delete(j);
+		} else if (!(*out = cJSON_Parse(resp))) {
+			err = "Не разобрал ответ GitHub";
 		}
 	}
-	ESP_LOGI(TAG, "%s: файлов %d%s%s", s_title, s_n, err ? ", " : "", err ? err : "");
 	esp_http_client_cleanup(c);
 	heap_caps_free(resp);
+	return err;
+}
+
+const char *release_fetch(void)
+{
+	cJSON *j;
+
+	s_n = 0;
+	if (!s_files) {
+		s_files = heap_caps_calloc(MAX_FILES, sizeof(*s_files), MALLOC_CAP_SPIRAM);
+	}
+	if (!s_files) {
+		return "Не хватило памяти";
+	}
+	const char *err = get_release(API_URL, &j);
+
+	if (!err) {
+		const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+		cJSON *assets = cJSON_GetObjectItem(j, "assets");
+
+		if (!t || !t[0]) {
+			t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tag_name"));
+		}
+		snprintf(s_title, sizeof(s_title), "%s", t ? t : "Последний релиз");
+		collect(assets, true); /* репитеры первыми */
+		collect(assets, false);
+		err = s_n ? NULL : "В релизе нет подходящих прошивок";
+	}
+	cJSON_Delete(j);
+	ESP_LOGI(TAG, "%s: файлов %d%s%s", s_title, s_n, err ? ", " : "", err ? err : "");
+	return err;
+}
+
+static rel_file_t s_self;
+static char s_self_ver[16];
+static bool s_self_checked;
+
+bool self_checked(void) { return s_self_checked; }
+const char *self_new(void) { return s_self_ver; }
+const rel_file_t *self_file(void) { return &s_self; }
+
+const char *self_check(void)
+{
+	cJSON *j, *a;
+	const char *err = get_release(SELF_URL, &j), *cur = esp_app_get_description()->version;
+
+	if (!err) {
+		s_self_checked = true;
+		s_self_ver[0] = 0;
+	}
+	cJSON_ArrayForEach(a, cJSON_GetObjectItem(j, "assets")) {
+		const char *name = cJSON_GetStringValue(cJSON_GetObjectItem(a, "name"));
+		const char *url = cJSON_GetStringValue(cJSON_GetObjectItem(a, "browser_download_url"));
+		cJSON *size = cJSON_GetObjectItem(a, "size");
+		char ver[16];
+
+		if (name && url && cJSON_IsNumber(size) && strlen(url) < sizeof(s_self.url) &&
+		    fw_self_version(name, ver, sizeof(ver)) &&
+		    fw_ver_newer(ver, s_self_ver[0] ? s_self_ver : cur)) {
+			strcpy(s_self_ver, ver);
+			strlcpy(s_self.name, name, sizeof(s_self.name));
+			strcpy(s_self.url, url);
+			s_self.size = (uint32_t)size->valuedouble;
+		}
+	}
+	cJSON_Delete(j);
+	ESP_LOGI(TAG, "своя версия %s, новая: %s", cur,
+		 err ? err : s_self_ver[0] ? s_self_ver : "нет");
 	return err;
 }

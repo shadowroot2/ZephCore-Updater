@@ -8,3 +8,4 @@ managed_components/
 .env
 *.log
 backup/
+firmware/

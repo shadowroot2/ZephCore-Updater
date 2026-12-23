@@ -24,18 +24,29 @@ bool cfg_load(void)
 	uint8_t v = 0;
 
 	memset(&s_cfg, 0, sizeof(s_cfg));
+	strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
-	bool ok = get_str(h, "ssid", s_cfg.ssid, sizeof(s_cfg.ssid)) &&
-		  get_str(h, "token", s_cfg.token, sizeof(s_cfg.token)) &&
-		  nvs_get_i64(h, "admin", &s_cfg.admin) == ESP_OK;
+	uint8_t svc = 1; /* до версии 1.1 был только бот */
 
+	s_cfg.svc_set = nvs_get_u8(h, "svc", &svc) == ESP_OK;
+	s_cfg.tg = svc & 1;
+	s_cfg.web = svc & 2;
+	get_str(h, "ssid", s_cfg.ssid, sizeof(s_cfg.ssid));
+	get_str(h, "token", s_cfg.token, sizeof(s_cfg.token));
+	get_str(h, "webpass", s_cfg.web_pass, sizeof(s_cfg.web_pass));
+	if (!get_str(h, "appass", s_cfg.ap_pass, sizeof(s_cfg.ap_pass)) || !s_cfg.ap_pass[0]) {
+		strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
+	}
+	nvs_get_i64(h, "admin", &s_cfg.admin);
 	get_str(h, "pass", s_cfg.pass, sizeof(s_cfg.pass));
 	nvs_get_u8(h, "verified", &v);
 	s_cfg.verified = v;
 	nvs_close(h);
-	return ok && s_cfg.ssid[0] && s_cfg.token[0] && s_cfg.admin > 0;
+	return s_cfg.ssid[0] && (s_cfg.tg || s_cfg.web) &&
+	       (!s_cfg.tg || (s_cfg.token[0] && s_cfg.admin > 0)) &&
+	       (!s_cfg.web || s_cfg.web_pass[0]);
 }
 
 esp_err_t cfg_save(const cfg_t *c)
@@ -50,6 +61,9 @@ esp_err_t cfg_save(const cfg_t *c)
 	    (err = nvs_set_str(h, "pass", c->pass)) == ESP_OK &&
 	    (err = nvs_set_str(h, "token", c->token)) == ESP_OK &&
 	    (err = nvs_set_i64(h, "admin", c->admin)) == ESP_OK &&
+	    (err = nvs_set_str(h, "webpass", c->web_pass)) == ESP_OK &&
+	    (err = nvs_set_str(h, "appass", c->ap_pass)) == ESP_OK &&
+	    (err = nvs_set_u8(h, "svc", c->tg | c->web << 1)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "verified", 0)) == ESP_OK) {
 		nvs_erase_key(h, "portal");
 		err = nvs_commit(h);

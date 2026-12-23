@@ -18,6 +18,10 @@ static EventGroupHandle_t s_ev;
 static volatile bool s_reconnect;
 static volatile int s_reason;
 
+static volatile bool s_was_up;
+static volatile bool s_local;
+
+bool net_was_up(void) { return s_was_up; }
 int net_last_reason(void) { return s_reason; }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -25,6 +29,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 	if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
 		xEventGroupClearBits(s_ev, EV_DOWN);
 		xEventGroupSetBits(s_ev, EV_IP);
+		s_was_up = true;
 	} else if (base == WIFI_EVENT && id == WIFI_EVENT_STA_DISCONNECTED) {
 		wifi_event_sta_disconnected_t *d = data;
 
@@ -110,7 +115,67 @@ bool net_join_ota(const uint8_t bssid[6])
 	return net_wait(30000);
 }
 
+/* Перестать искать сеть: в автономном режиме поиск сбивал бы свою точку с канала. */
+static void sta_off(void)
+{
+	s_reconnect = false;
+	xEventGroupClearBits(s_ev, EV_DOWN);
+	if (esp_wifi_disconnect() == ESP_OK && (xEventGroupGetBits(s_ev) & EV_IP)) {
+		xEventGroupWaitBits(s_ev, EV_DOWN, pdFALSE, pdFALSE, pdMS_TO_TICKS(3000));
+	}
+	xEventGroupClearBits(s_ev, EV_IP | EV_DOWN);
+}
+
+bool net_local(void) { return s_local; }
+
+int net_local_clients(void)
+{
+	wifi_sta_list_t l = { 0 };
+
+	return s_local && esp_wifi_ap_get_sta_list(&l) == ESP_OK ? l.num : 0;
+}
+
+bool net_local_start(void)
+{
+	static esp_netif_t *netif;
+	wifi_config_t ap = { .ap = { .ssid = LOCAL_SSID, .ssid_len = strlen(LOCAL_SSID),
+				     .channel = 1, .max_connection = 4,
+				     .authmode = WIFI_AUTH_WPA2_PSK } };
+
+	if (!netif) {
+		netif = esp_netif_create_default_wifi_ap();
+	}
+	strlcpy((char *)ap.ap.password, cfg()->ap_pass, sizeof(ap.ap.password));
+	sta_off();
+	if (esp_wifi_set_mode(WIFI_MODE_APSTA) != ESP_OK ||
+	    esp_wifi_set_config(WIFI_IF_AP, &ap) != ESP_OK) {
+		esp_wifi_set_mode(WIFI_MODE_STA); /* не оставляем точку без пароля */
+		connect_to(cfg()->ssid, cfg()->pass, NULL);
+		return false;
+	}
+	s_local = true;
+	ESP_LOGI(TAG, "роутера нет, своя сеть " LOCAL_SSID ", http://192.168.4.1");
+	return true;
+}
+
+bool net_local_try_home(uint32_t ms)
+{
+	connect_to(cfg()->ssid, cfg()->pass, NULL);
+	if (!net_wait(ms)) {
+		sta_off();
+		return false;
+	}
+	s_local = false;
+	esp_wifi_set_mode(WIFI_MODE_STA);
+	ESP_LOGI(TAG, "роутер нашёлся, своя сеть закрыта");
+	return true;
+}
+
 void net_go_home(void)
 {
+	if (s_local) {
+		sta_off();
+		return;
+	}
 	connect_to(cfg()->ssid, cfg()->pass, NULL);
 }

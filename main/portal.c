@@ -102,6 +102,11 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "ssid", cfg()->ssid);
 	cJSON_AddStringToObject(j, "admin", admin);
 	cJSON_AddBoolToObject(j, "token", cfg()->token[0] != 0);
+	/* Пока сервисы не выбирали, предлагаем оба. */
+	cJSON_AddBoolToObject(j, "tg", !cfg()->svc_set || cfg()->tg);
+	cJSON_AddBoolToObject(j, "web", !cfg()->svc_set || cfg()->web);
+	cJSON_AddBoolToObject(j, "webpass", cfg()->web_pass[0] != 0);
+	cJSON_AddBoolToObject(j, "apdef", strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0);
 	cJSON_AddStringToObject(j, "err", s_err);
 	return send_json(r, j);
 }
@@ -154,13 +159,30 @@ static bool token_ok(const char *t)
 				      "0123456789_-") == len - digits - 1;
 }
 
+/* Пароль WPA2 - только ASCII; пароль страницы удобнее держать таким же. */
+static bool ascii(const char *s)
+{
+	for (; *s; s++) {
+		if (*s < 0x20 || *s > 0x7E) {
+			return false;
+		}
+	}
+	return true;
+}
+
 static const char *apply(cJSON *j)
 {
 	cfg_t c = *cfg();
 	const char *ssid = field(j, "ssid"), *pass = field(j, "pass"), *token = field(j, "token");
-	const char *admin = field(j, "admin");
+	const char *admin = field(j, "admin"), *wp = field(j, "webpass");
+	const char *ap = field(j, "appass");
 	char *end;
 
+	c.tg = cJSON_IsTrue(cJSON_GetObjectItem(j, "tg"));
+	c.web = cJSON_IsTrue(cJSON_GetObjectItem(j, "web"));
+	if (!c.tg && !c.web) {
+		return "Включи хотя бы один сервис: Telegram или веб-страницу";
+	}
 	if (!ssid[0] || strlen(ssid) >= sizeof(c.ssid)) {
 		return "Укажи имя сети (до 32 байт)";
 	}
@@ -172,17 +194,33 @@ static const char *apply(cJSON *j)
 		strlcpy(c.pass, pass, sizeof(c.pass));
 	}
 	strlcpy(c.ssid, ssid, sizeof(c.ssid));
-	if (token[0]) {
+	if (c.tg && token[0]) {
 		if (!token_ok(token)) {
 			return "Токен не похож на настоящий, скопируй его из BotFather целиком";
 		}
 		strlcpy(c.token, token, sizeof(c.token));
-	} else if (!c.token[0]) {
+	} else if (c.tg && !c.token[0]) {
 		return "Укажи токен бота";
 	}
-	c.admin = strtoll(admin, &end, 10);
-	if (!admin[0] || *end || c.admin <= 0) {
-		return "Telegram ID - это число, узнай его у @userinfobot";
+	if (c.tg) {
+		c.admin = strtoll(admin, &end, 10);
+		if (!admin[0] || *end || c.admin <= 0) {
+			return "Telegram ID - это число, узнай его у @userinfobot";
+		}
+	}
+	if (c.web && wp[0]) {
+		if (strlen(wp) < 8 || strlen(wp) > 63 || !ascii(wp)) {
+			return "Пароль страницы должен быть от 8 до 63 латинских букв, цифр и знаков";
+		}
+		strlcpy(c.web_pass, wp, sizeof(c.web_pass));
+	} else if (c.web && !c.web_pass[0]) {
+		return "Придумай пароль для веб-страницы";
+	}
+	if (c.web && ap[0]) {
+		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {
+			return "Пароль своей сети должен быть от 8 до 63 латинских букв, цифр и знаков";
+		}
+		strlcpy(c.ap_pass, ap, sizeof(c.ap_pass));
 	}
 	return cfg_save(&c) == ESP_OK ? NULL : "Не сохранилось во flash";
 }

@@ -56,6 +56,15 @@ const char *fw_store_finish(const char *name)
 
 const fw_info_t *fw_store_get(void) { return s_info.kind == FW_NONE ? NULL : &s_info; }
 
+bool fw_store_complete(void) { return s_written == s_size; }
+void fw_store_clear(void) { s_info.kind = FW_NONE; }
+uint32_t fw_store_size(void) { return s_size; }
+
+esp_err_t fw_store_read_raw(uint32_t off, void *buf, uint32_t len)
+{
+	return part_read(NULL, off, buf, len) ? ESP_OK : ESP_FAIL;
+}
+
 esp_err_t fw_store_read(uint32_t off, void *buf, uint32_t len)
 {
 	return part_read(NULL, s_info.img_off + off, buf, len) ? ESP_OK : ESP_FAIL;

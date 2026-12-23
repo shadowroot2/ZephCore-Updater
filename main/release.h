@@ -1,5 +1,6 @@
 #pragma once
 /* Прошивки из последнего релиза ZephCore на GitHub. */
+#include <stdbool.h>
 #include <stdint.h>
 
 typedef struct {
@@ -13,3 +14,9 @@ const char *release_fetch(void);
 int release_count(void);
 const rel_file_t *release_file(int i);
 const char *release_title(void);
+
+/* Новая версия самого обновлятора. */
+const char *self_check(void); /* спросить GitHub; NULL при успехе */
+bool self_checked(void);      /* уже удавалось спросить */
+const char *self_new(void);   /* "1.2.0" или "", если новее нет */
+const rel_file_t *self_file(void);

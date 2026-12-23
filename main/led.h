@@ -1,4 +1,5 @@
 #pragma once
+#include <stdbool.h>
 /* Индикация на RGB-светодиоде платы (WS2812). */
 typedef enum {
 	LED_SETUP,      /* радуга: страница настройки */
@@ -13,3 +14,15 @@ typedef enum {
 
 void led_init(void);
 void led_set(led_mode_t mode);
+
+/* Ответ на кнопку BOOT. Показывается поверх обычного режима, пока её держат. */
+typedef enum {
+	HOLD_NONE,
+	HOLD_PRESSED, /* ровный белый: нажатие вижу */
+	HOLD_AUTO,    /* часто мигает синим: отпускай, начнётся автопрошивка */
+	HOLD_WIPE,    /* часто мигает красным: отпустишь - настройки сотрутся */
+} led_hold_t;
+void led_hold(led_hold_t h);
+
+/* Автономный режим: вспышка ожидания бирюзовая, а не зелёная. */
+void led_set_local(bool on);

@@ -25,6 +25,10 @@ typedef struct {
 const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *ctx,
 			 fw_info_t *out);
 
+/* Версия из "zephcore-updater-1.2.0.bin" -> "1.2.0"; false, если имя другое. */
+bool fw_self_version(const char *name, char *out, size_t len);
+/* Новее ли версия a, чем b (числа через точку). */
+bool fw_ver_newer(const char *a, const char *b);
 /* Умеем ли заливать файл с таким именем. */
 bool fw_name_supported(const char *name);
 /* Подпись для кнопки: "xiao_nrf52840-repeater-OTA-1.zip" -> "XIAO nRF52840 · репитер". */
