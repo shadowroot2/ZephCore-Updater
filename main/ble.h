@@ -16,6 +16,17 @@ typedef void (*ble_progress_fn)(int percent);
 void ble_init(void);
 /* Поиск загрузчиков и компаньонов, самые близкие первыми. */
 int ble_scan(ble_dev_t *out, int max, uint32_t ms);
+/* Что компаньон сообщил о себе по протоколу приложения. */
+typedef struct {
+	char board[41]; /* CONFIG_ZEPHCORE_BOARD_NAME: "T1000-E" */
+	char ver[21];
+} ble_comp_t;
+/* Подключиться к компаньону с PIN, как приложение, и спросить модель. NULL при успехе. */
+const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out);
+/* Выполнить start ota и дождаться загрузчика этого же узла: он попадёт в dfu.
+ * board - ожидаемая плата, с другой команду не отправим. *sent: узел мог уйти в OTA. */
+const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *board, ble_dev_t *dfu,
+			       bool *sent);
 /* Залить OTA-пакет nRF52. NULL при успехе. */
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress);
 /* Вывести загрузчик из DFU без прошивки: запустится старое приложение. */

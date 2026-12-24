@@ -3,6 +3,7 @@
 #include <string.h>
 
 #include "nvs.h"
+#include "nvs_flash.h"
 
 #define NS "cfg"
 static cfg_t s_cfg;
@@ -25,6 +26,7 @@ bool cfg_load(void)
 
 	memset(&s_cfg, 0, sizeof(s_cfg));
 	strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
+	s_cfg.ble_pin = BLE_PIN_DEFAULT;
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
@@ -42,6 +44,7 @@ bool cfg_load(void)
 	}
 	get_str(h, "aikey", s_cfg.ai_key, sizeof(s_cfg.ai_key));
 	nvs_get_u8(h, "ai", &ai);
+	nvs_get_u32(h, "blepin", &s_cfg.ble_pin); /* нет ключа - остаётся прежнее значение */
 	s_cfg.ai = ai && s_cfg.ai_key[0];
 	nvs_get_i64(h, "admin", &s_cfg.admin);
 	get_str(h, "pass", s_cfg.pass, sizeof(s_cfg.pass));
@@ -70,6 +73,7 @@ esp_err_t cfg_save(const cfg_t *c)
 	    (err = nvs_set_str(h, "appass", c->ap_pass)) == ESP_OK &&
 	    (err = nvs_set_str(h, "aikey", c->ai_key)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "ai", c->ai)) == ESP_OK &&
+	    (err = nvs_set_u32(h, "blepin", c->ble_pin)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "svc", c->tg | c->web << 1)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "verified", c->verified)) == ESP_OK) {
 		nvs_erase_key(h, "portal");
@@ -127,6 +131,12 @@ esp_err_t cfg_erase(void)
 	}
 	nvs_close(h);
 	return err;
+}
+
+esp_err_t cfg_wipe_flash(void)
+{
+	nvs_flash_deinit();
+	return nvs_flash_erase();
 }
 
 void cfg_request_solo(void)

@@ -113,6 +113,7 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddBoolToObject(j, "ai", cfg()->ai);
 	cJSON_AddBoolToObject(j, "aikey", cfg()->ai_key[0] != 0);
 	cJSON_AddBoolToObject(j, "apdef", strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0);
+	cJSON_AddBoolToObject(j, "pindef", cfg()->ble_pin == BLE_PIN_DEFAULT);
 	cJSON_AddStringToObject(j, "err", s_err);
 	return send_json(r, j);
 }
@@ -176,8 +177,27 @@ static bool ascii(const char *s)
 	return true;
 }
 
-/* Пароли страницы и своей сети. */
-static const char *apply_web(cfg_t *c, const char *wp, const char *ap)
+/* Пароль своих сетей и PIN компаньонов. Пустое поле - оставить прежнее. */
+static const char *apply_own(cfg_t *c, cJSON *j)
+{
+	const char *ap = field(j, "appass"), *pin = field(j, "blepin");
+
+	if (ap[0]) {
+		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {
+			return "Пароль сети платы должен быть от 8 до 63 латинских букв, цифр и знаков";
+		}
+		strlcpy(c->ap_pass, ap, sizeof(c->ap_pass));
+	}
+	if (pin[0]) {
+		if (strlen(pin) != 6 || strspn(pin, "0123456789") != 6 || pin[0] == '0') {
+			return "PIN компаньонов - 6 цифр, от 100000 до 999999";
+		}
+		c->ble_pin = strtoul(pin, NULL, 10);
+	}
+	return NULL;
+}
+
+static const char *apply_web(cfg_t *c, const char *wp)
 {
 	if (wp[0]) {
 		if (strlen(wp) < 8 || strlen(wp) > 63 || !ascii(wp)) {
@@ -187,12 +207,6 @@ static const char *apply_web(cfg_t *c, const char *wp, const char *ap)
 	} else if (!c->web_pass[0]) {
 		return "Придумай пароль для веб-страницы";
 	}
-	if (ap[0]) {
-		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {
-			return "Пароль своей сети должен быть от 8 до 63 латинских букв, цифр и знаков";
-		}
-		strlcpy(c->ap_pass, ap, sizeof(c->ap_pass));
-	}
 	return NULL;
 }
 
@@ -200,8 +214,9 @@ static const char *apply_web(cfg_t *c, const char *wp, const char *ap)
 static const char *apply_solo(cJSON *j)
 {
 	cfg_t c = *cfg();
-	const char *err = apply_web(&c, field(j, "webpass"), field(j, "appass"));
+	const char *err = apply_web(&c, field(j, "webpass"));
 
+	err = err ? err : apply_own(&c, j);
 	if (err) {
 		return err;
 	}
@@ -219,7 +234,7 @@ static const char *apply(cJSON *j)
 	cfg_t c = *cfg();
 	const char *ssid = field(j, "ssid"), *pass = field(j, "pass"), *token = field(j, "token");
 	const char *admin = field(j, "admin"), *wp = field(j, "webpass");
-	const char *ap = field(j, "appass"), *ai = field(j, "aikey");
+	const char *ai = field(j, "aikey");
 	char *end;
 
 	if (cJSON_IsTrue(cJSON_GetObjectItem(j, "solo"))) {
@@ -266,8 +281,9 @@ static const char *apply(cJSON *j)
 		}
 		strlcpy(c.ai_key, ai, sizeof(c.ai_key));
 	}
-	const char *err = c.web ? apply_web(&c, wp, ap) : NULL;
+	const char *err = c.web ? apply_web(&c, wp) : NULL;
 
+	err = err ? err : apply_own(&c, j);
 	if (err) {
 		return err;
 	}
@@ -321,7 +337,7 @@ void portal_run(const char *err, bool timed)
 	httpd_handle_t srv = NULL;
 	wifi_config_t ap = { .ap = { .ssid = PORTAL_SSID, .ssid_len = strlen(PORTAL_SSID),
 				     .channel = 1, .max_connection = 4,
-				     .authmode = WIFI_AUTH_OPEN } };
+				     .authmode = WIFI_AUTH_WPA2_PSK } };
 	static const httpd_uri_t uris[] = {
 		{ .uri = "/", .method = HTTP_GET, .handler = page_get },
 		{ .uri = "/info", .method = HTTP_GET, .handler = info_get },
@@ -329,6 +345,7 @@ void portal_run(const char *err, bool timed)
 		{ .uri = "/save", .method = HTTP_POST, .handler = save_post },
 	};
 
+	strlcpy((char *)ap.ap.password, cfg()->ap_pass, sizeof(ap.ap.password));
 	s_err = err;
 	s_saved = xSemaphoreCreateBinary();
 	ESP_ERROR_CHECK(esp_netif_init());

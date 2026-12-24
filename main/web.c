@@ -87,12 +87,14 @@ static void on_progress(int pct)
 	char b[320];
 
 	if (!s_msg || !tg_online() ||
-	    (pct != NODE_CHECK && esp_timer_get_time() - s_edit_at < 10 * 1000000LL)) {
+	    (pct >= 0 && esp_timer_get_time() - s_edit_at < 10 * 1000000LL)) {
 		return;
 	}
-	snprintf(b, sizeof(b), pct == NODE_CHECK
-		 ? "%s\n%s⏳ Готово, проверяю, запустился ли узел…" : "%s\n%s⏳ Заливаю… %d %%", s_from,
-		 node_prefix(), pct);
+	if (pct < 0) {
+		snprintf(b, sizeof(b), "%s\n%s%s", s_from, node_prefix(), node_stage(pct));
+	} else {
+		snprintf(b, sizeof(b), "%s\n%s⏳ Заливаю… %d %%", s_from, node_prefix(), pct);
+	}
 	if (!tg_edit(s_msg, b, NULL)) {
 		s_msg = 0; /* связь пропала: дальше заливаем молча */
 	}
@@ -123,12 +125,30 @@ static void report_result(void)
 
 /* ---------- Задания ---------- */
 
+/* "0,3" -> биты узлов. 0, если список непонятный. */
+static uint32_t node_mask(const char *s)
+{
+	uint32_t m = 0;
+
+	while (*s) {
+		char *e;
+		long i = strtol(s, &e, 10);
+
+		if (e == s || i < 0 || i >= nodes_count() || (*e && *e != ',')) {
+			return 0;
+		}
+		m |= 1u << i;
+		s = *e ? e + 1 : e;
+	}
+	return m;
+}
+
 static void job_task(void *arg)
 {
 	static char out[1536];
 	char name[64], info[128];
 	const fw_info_t *fw = fw_store_get();
-	bool restart = false, quiet = false;
+	bool restart = false, quiet = false, wipe_flash = false;
 
 	s_msg = 0;
 	if (strcmp(s_job.act, "scan") == 0) {
@@ -184,6 +204,9 @@ static void job_task(void *arg)
 		lib_auto(on_progress, on_lib, out, sizeof(out));
 	} else if (strcmp(s_job.act, "batch") == 0) {
 		batch_run(on_progress, on_lib, out, sizeof(out));
+	} else if (strcmp(s_job.act, "learn") == 0) {
+		nodes_learn(node_mask(s_job.text));
+		quiet = true;
 	} else if (strcmp(s_job.act, "star") == 0) {
 		lib_star(s_job.i);
 		quiet = true;
@@ -210,9 +233,21 @@ static void job_task(void *arg)
 		}
 		led_set(restart ? LED_SETUP : LED_ERROR);
 		snprintf(out, sizeof(out), "%s", !restart ? "❌ Не получилось стереть настройки"
-			 : wipe ? "🗑 Настройки стёрты. Подключись к сети " PORTAL_SSID " и настрой плату заново"
-				: "⚙️ Открываю настройку. Подключись к сети " PORTAL_SSID);
+			 : wipe ? "🗑 Настройки стёрты. Подключись к сети " PORTAL_SSID " (пароль " AP_PASS_DEFAULT ") и настрой плату заново"
+				: "⚙️ Открываю настройку. Подключись к сети " PORTAL_SSID ", пароль тот, что задан для сетей платы");
 		op_result(restart, out);
+	} else if (strcmp(s_job.act, "wipeall") == 0) {
+		report("🧹 Стираю всё, это займёт до минуты…");
+		const char *err = lib_wipe();
+
+		if (!err && cfg_erase() != ESP_OK) {
+			err = "Не получилось стереть настройки";
+		}
+		restart = wipe_flash = !err;
+		led_set(err ? LED_ERROR : LED_SETUP);
+		snprintf(out, sizeof(out), err ? "❌ %s" : "🧹 Всё стёрто. Подключись к сети %s (пароль " AP_PASS_DEFAULT ") и настрой плату заново",
+			 err ? err : PORTAL_SSID);
+		op_result(!err, out);
 	} else if (strcmp(s_job.act, "self") == 0) {
 		restart = core_self_update() == NULL;
 	} else {
@@ -237,6 +272,9 @@ static void job_task(void *arg)
 		 (unsigned)uxTaskGetStackHighWaterMark(NULL));
 	if (restart) {
 		vTaskDelay(pdMS_TO_TICKS(3000)); /* страница успеет показать итог */
+		if (wipe_flash) {
+			cfg_wipe_flash();
+		}
 		esp_restart();
 	}
 	op_end();
@@ -383,11 +421,12 @@ static cJSON *node_json(int i)
 	cJSON_AddStringToObject(o, "name", name);
 	cJSON_AddStringToObject(o, "info", info);
 	cJSON_AddBoolToObject(o, "ready", node_ready(t));
+	cJSON_AddBoolToObject(o, "usable", node_usable(t)); /* иначе сначала узнать плату */
 	cJSON_AddBoolToObject(o, "wifi", t->wifi);
 	if (fw && fw->kind != FW_SELF) {
 		cJSON_AddNumberToObject(o, "fit", node_match(t)); /* board_match_t */
 	}
-	for (int k = 0; node_ready(t) && k < release_count(); k++) {
+	for (int k = 0; node_usable(t) && k < release_count(); k++) {
 		if (node_fits_name(t, release_file(k)->name)) {
 			char l[96];
 			cJSON *f = cJSON_CreateObject();
@@ -399,7 +438,7 @@ static cJSON *node_json(int i)
 			cJSON_AddItemToArray(rel, f);
 		}
 	}
-	if (node_ready(t)) {
+	{
 		uint8_t mac[6];
 
 		node_mac(t, mac);
@@ -416,7 +455,7 @@ static cJSON *node_json(int i)
 	}
 	cJSON *lib = cJSON_AddArrayToObject(o, "lib");
 
-	for (int k = 0; node_ready(t) && k < lib_count(); k++) {
+	for (int k = 0; node_usable(t) && k < lib_count(); k++) {
 		if (node_fits_name(t, lib_get(k)->name)) {
 			cJSON_AddItemToArray(lib, cJSON_CreateNumber(k));
 		}
@@ -575,7 +614,8 @@ static const char *check_job(const char *act, int i, const char *text)
 		return !net_local() ? "Обновлятор уже в сети роутера"
 		       : cfg()->ssid[0] ? NULL : "Роутер не настроен, открой настройку";
 	}
-	if (strcmp(act, "setup") == 0 || strcmp(act, "wipe") == 0) {
+	if (strcmp(act, "setup") == 0 || strcmp(act, "wipe") == 0 ||
+	    strcmp(act, "wipeall") == 0) {
 		return NULL;
 	}
 	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 ||
@@ -605,8 +645,14 @@ static const char *check_job(const char *act, int i, const char *text)
 	if (strcmp(act, "batch") == 0) {
 		return batch_parse(text);
 	}
-	if (strcmp(act, "flash") == 0 || strcmp(act, "leave") == 0) {
-		return !node || !node_ready(node_get(i)) ? "Узел не ждёт прошивку" : NULL;
+	if (strcmp(act, "learn") == 0) {
+		return node_mask(text) ? NULL : "Отметь хотя бы один узел";
+	}
+	if (strcmp(act, "flash") == 0) {
+		return !node || !node_usable(node_get(i)) ? "Плата узла неизвестна, выбери его заново" : NULL;
+	}
+	if (strcmp(act, "leave") == 0) {
+		return !node || !node_ready(node_get(i)) ? "Узел не в режиме OTA" : NULL;
 	}
 	return "Неизвестное действие";
 }

@@ -39,6 +39,13 @@ void fw_name_label(const char *name, char *out, size_t len);
 const char *fw_dfu_model(const char *dfu_name);
 /* То же по одному имени файла, до скачивания. Незнакомый загрузчик - false. */
 bool fw_name_fits_dfu(const char *name, const char *dfu_name);
+/* Плату назвала сама прошивка: "T1000-E" -> "t1000_e"; NULL, если это не наша nRF52. */
+const char *fw_nrf_board(const char *board_name);
+bool fw_esp_board(const char *board_name);
+/* Файл именно для этой платы (роль любая). */
+bool fw_name_fits_board(const char *name, const char *board_name);
+/* Загрузчик точно от другой платы. board - начало имени файла. */
+bool fw_dfu_conflict(const char *board, const char *dfu_name);
 /* Файл для ESP32-узла. Плату он сообщит только после подключения. */
 bool fw_name_is_esp(const char *name);
 /* Подходит ли прошивка загрузчику с таким BLE-именем (XIAO_DFU). */

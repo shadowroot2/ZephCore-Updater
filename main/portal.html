@@ -52,8 +52,13 @@ a{color:var(--acc);font-weight:600}
 <label class="show"><input type="checkbox" id="eye2">Показать пароль</label>
 <small>От 8 латинских букв, цифр и знаков. Не ставь пароль, который используешь в другом месте: страница без шифрования.</small>
 <small>Дома: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></small>
-<label for="appass">Пароль сети ZephCore Updater</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
-<small>Она появится, если роутера нет минуту. Адрес в ней: http://192.168.4.1. Пусто: оставить как есть, сначала это zephcore.</small></section>
+<small>Без роутера: сеть ZephCore Updater, адрес http://192.168.4.1. Появится, если роутера нет минуту.</small></section>
+<section><h2>📱 Компаньоны</h2>
+<label for="blepin">PIN для подключения по Bluetooth</label><input id="blepin" autocomplete="off" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" placeholder="123456">
+<small>Тот же, что вводишь в телефоне при подключении к узлу. Один на все узлы, сначала это 123456. Пусто: оставить как есть.</small></section>
+<section><h2>🔒 Сети платы</h2>
+<label for="appass">Пароль сетей обновлятора</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
+<small>Для ZephCore-Updater-Config (эта настройка) и ZephCore Updater (работа без роутера). Пусто: оставить как есть, сначала это zephcore. Забудешь: держи BOOT 10 секунд, настройки сотрутся, и пароль снова будет zephcore.</small></section>
 <button class="go" id="go">Сохранить и подключиться</button>
 <section class="solo"><h2>🏕 Нет роутера?</h2>
 <button type="button" id="solo">Работать без роутера</button>
@@ -68,7 +73,7 @@ function svc(e){
   if(!$('tg').checked&&!$('web').checked){(e?e.target:$('tg')).checked=true;msg('Один из сервисов должен быть включён')}else msg('');
   $('stg').hidden=!$('tg').checked;$('admin').disabled=!$('tg').checked;
   $('lai').hidden=!$('tg').checked;$('sai').hidden=!$('tg').checked||!$('ai').checked;
-  $('sweb').hidden=!$('web').checked;$('webpass').disabled=$('appass').disabled=!$('web').checked}
+  $('sweb').hidden=!$('web').checked;$('webpass').disabled=!$('web').checked}
 $('tg').onchange=$('web').onchange=$('ai').onchange=svc;
 $('eye2').onchange=function(){$('webpass').type=this.checked?'text':'password'};
 fetch('/info').then(function(r){return r.json()}).then(function(d){
@@ -79,6 +84,7 @@ fetch('/info').then(function(r){return r.json()}).then(function(d){
   if(d.aikey)$('aikey').placeholder='не менять';
   if(d.webpass)$('webpass').placeholder='не менять';
   if(!d.apdef)$('appass').placeholder='не менять';
+  if(!d.pindef)$('blepin').placeholder='не менять';
   $('tg').checked=d.tg;$('web').checked=d.web;$('ai').checked=d.ai;svc();
   if(d.err)msg(d.err)}).catch(function(){});
 setInterval(function(){if(!document.hidden)fetch('/info').catch(function(){})},60000);
@@ -99,11 +105,11 @@ $('scan').onclick=function(){
   .then(function(){b.disabled=false;b.textContent='🔍 Найти сети'})};
 function send(solo){
   var g=$(solo?'solo':'go'),label=g.textContent;$('go').disabled=$('solo').disabled=true;g.textContent='Сохраняю…';msg('');$('smsg').textContent='';
-  fetch('/save',{method:'POST',body:JSON.stringify({solo:solo,ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value})})
+  fetch('/save',{method:'POST',body:JSON.stringify({solo:solo,ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value,blepin:$('blepin').value.trim()})})
   .then(function(r){return r.json()}).then(function(d){
     if(d.err)throw d.err;
     if(solo){document.querySelector('main').innerHTML='<h1>🏕 Работаю без роутера</h1><p>Подожди полминуты и подключись к сети <b>ZephCore Updater</b>. Её пароль тот, что в настройке, сначала это zephcore.</p><p>Потом открой <a href="http://192.168.4.1/">http://192.168.4.1</a> и войди с паролем веб-страницы.</p><p>Телефон может предупредить, что в этой сети нет интернета. Останься в ней.</p>';return}
-    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater-Config. Подключись к ней, и страница покажет причину.</p>'
+    document.querySelector('main').innerHTML='<h1>✅ Сохранено</h1><p>Точка сейчас закроется. Верни телефон в обычный WiFi и подожди полминуты.</p>'+($('tg').checked?'<p>🤖 Бот напишет «Обновлятор на связи».</p>':'')+($('web').checked?'<p>🌐 Веб-страница: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></p>':'')+'<p>Если что-то не подошло, минуты через полторы снова появится сеть ZephCore-Updater-Config. Подключись к ней с паролем сетей обновлятора, сначала это zephcore, и страница покажет причину.</p>'
   }).catch(function(x){var t=typeof x==='string'?x:'Связь прервалась, попробуй ещё раз';if(solo)$('smsg').textContent=t;else msg(t);$('go').disabled=$('solo').disabled=false;g.textContent=label;})}
 $('f').onsubmit=function(e){e.preventDefault();send(false)};
 $('solo').onclick=function(){if(!$('web').checked){$('web').checked=true;svc()}send(true)};

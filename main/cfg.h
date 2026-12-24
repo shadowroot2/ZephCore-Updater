@@ -5,6 +5,7 @@
 #include "esp_err.h"
 
 #define AP_PASS_DEFAULT "zephcore"
+#define BLE_PIN_DEFAULT 123456 /* такой же, как в прошивке ZephCore */
 
 typedef struct {
 	char ssid[33];
@@ -14,7 +15,8 @@ typedef struct {
 	bool tg, web;      /* включённые сервисы, хотя бы один */
 	bool svc_set;      /* сервисы уже выбирали на странице настройки */
 	char web_pass[65];
-	char ap_pass[65];  /* сеть автономного режима */
+	char ap_pass[65];  /* свои сети платы: настройка и автономный режим */
+	uint32_t ble_pin;  /* PIN компаньонов, 6 цифр */
 	bool ai;           /* ИИ-помощник включён */
 	char ai_key[200];  /* ключ Gemini API */
 	bool verified; /* эти настройки уже работали */
@@ -34,6 +36,9 @@ void cfg_request_solo(void);
 bool cfg_take_solo(void);
 /* Стереть WiFi, токен, ID и пароль. Подписи узлов остаются. */
 esp_err_t cfg_erase(void);
+/* Физически стереть весь NVS: настройки, подписи, метки. Обычное удаление оставляет старые
+ * данные во flash. Сразу после этого нужна перезагрузка. */
+esp_err_t cfg_wipe_flash(void);
 
 /* Открыть страницу настройки после перезагрузки; err - причина для человека или "". */
 void cfg_request_portal(const char *err);

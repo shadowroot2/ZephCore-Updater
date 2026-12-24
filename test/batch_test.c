@@ -24,9 +24,10 @@ static char last_res[2000];
 int nodes_count(void) { return ndev; }
 const target_t *node_get(int i) { return &dev[i]; }
 bool node_ready(const target_t *t) { return t->ble.dfu; }
+bool node_usable(const target_t *t) { return t->ble.dfu || (t->comp && t->board[0]); }
 void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, t->ble.addr, 6); }
 bool node_alias(const uint8_t m[6], char *o, size_t n) { (void)m; if (alias) snprintf(o, n, "Балкон"); return alias; }
-bool node_fits_name(const target_t *t, const char *f) { return fw_name_fits_dfu(f, t->ble.name); }
+bool node_fits_name(const target_t *t, const char *f) { return t->board[0] ? fw_name_fits_board(f, t->board) : fw_name_fits_dfu(f, t->ble.name); }
 void node_describe(const target_t *t, char *n, size_t nl, char *i, size_t il)
 { snprintf(n, nl, "Узел %d", t->ble.addr[0]); snprintf(i, il, "%s", t->ble.name); }
 void node_set_prefix(const char *s) { (void)s; }
@@ -104,6 +105,23 @@ int main(void)
 	dev[1].ble.dfu = false;
 	assert(batch_parse("1:0"));
 	dev[1].ble.dfu = true;
+
+	/* Компаньон в обычном режиме: сначала плата, потом файл, и только своя роль. */
+	reset();
+	dev[1].ble.dfu = false; dev[1].comp = true; dev[1].ble.name[0] = 0;
+	L("rak4631-repeater-OTA-1.zip", 1, true);
+	assert(batch_default(1) == BATCH_LEARN && batch_parse("1:0") && !strcmp(batch_src_name(BATCH_LEARN), ""));
+	strcpy(dev[1].board, "RAK 4631");
+	assert(batch_default(1) == BATCH_ASK && !batch_parse("1:0")); /* другую роль - только вручную */
+	L("rak4631-companion-OTA-1.zip", 2, false); L("t1000_e-companion-OTA-1.zip", 3, false);
+	assert(batch_default(1) == 1 && batch_parse("1:2"));
+	jrn_add(dev[1].ble.addr, 1, "n", "rak4631-repeater-OTA-0.zip", NULL);
+	assert(batch_default(1) == 1);
+	assert(!batch_parse("1:1,0:0") && batch_run(NULL, say, out, sizeof(out)) && flashed == 2);
+	strcpy(dev[1].board, "T1000-E");
+	unlink(JRN_PATH); jrn_load();
+	assert(batch_default(1) == 2);
+	node(1, "4631_DFU", true);
 
 	/* Три узла, скачивание сдвигает номера памяти, одинаковый файл читаем один раз. */
 	reset();

@@ -147,21 +147,21 @@ static void do_scan(void)
 		if (i == 0 && ready) {
 			n += snprintf(text + n, sizeof(text) - n, "\n🚀 Ждут прошивку\n");
 		} else if (i == ready) {
-			n += snprintf(text + n, sizeof(text) - n, "\n💤 В обычном режиме\n");
+			n += snprintf(text + n, sizeof(text) - n, "\n📱 Компаньоны, переведу в OTA сам\n");
 		}
-		if (i < ready) {
-			snprintf(btn, sizeof(btn), "%d. %s", i + 1, name);
-			kb = row(kb, btn, 'p', i);
-			last_line(t, last, sizeof(last));
-		}
+		snprintf(btn, sizeof(btn), "%s%d. %s", i < ready ? "" : "📱 ", i + 1, name);
+		kb = row(kb, btn, 'p', i);
+		last_line(t, last, sizeof(last));
 		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, node_dot(t),
 			      name, info[0] ? "\n     " : "", info, last);
 	}
 	snprintf(text + n, sizeof(text) - n, "\n%s",
 		 !nodes_count() ? "🤷 Никого не нашёл. Отправь узлу start ota и ищи снова."
-		 : !ready ? "Чтобы прошить узел, отправь ему start ota и ищи снова."
-			  : "Какой узел обновить?");
-	if (ready > 1) {
+		 : nodes_count() > ready
+			 ? "Какой узел обновить? К компаньону подключусь по Bluetooth с PIN из настроек, "
+			   "телефон от него отключи. Репитеру сначала отправь start ota."
+			 : "Какой узел обновить?");
+	if (nodes_count() > 1) {
 		kb = row(kb, "📋 Прошить несколько…", 'Q', 0);
 	}
 	kb = row(kb, "🔄 Искать снова", 's', 0);
@@ -184,6 +184,7 @@ static void ask_flash(int msg)
 			 m == BOARD_UNKNOWN ? "\n\n⚠️ Имя загрузчика незнакомое, плату проверить "
 					      "не могу. Чужая прошивка не запустится."
 			 : t->wifi ? "\n\nПлату проверю после подключения, перед заливкой."
+			 : !node_ready(t) ? "\n\nПодключусь к узлу и сам отправлю start ota."
 				   : "");
 		kb = row(kb, "✅ Да, залить", 'y', s_sel);
 		if (lib_ok() && !lib_has(fw->name, fw_store_size())) {
@@ -202,6 +203,17 @@ static void ask_flash(int msg)
 static void do_pick(int i)
 {
 	const target_t *t = node_get(i);
+	int msg = 0;
+
+	if (!node_usable(t)) { /* компаньон: файл подбираем по плате, а её знает только он сам */
+		msg = tg_send("🔗 Подключаюсь к узлу и узнаю плату, до полуминуты…", NULL);
+		const char *err = nodes_learn(1u << i);
+
+		if (err) {
+			show(msg, err, row(row(NULL, "🔄 Ещё раз", 'p', i), "🔍 Поиск устройств", 's', 0));
+			return;
+		}
+	}
 	const fw_info_t *fw = fw_store_get();
 	char name[64], info[128], text[384], label[128];
 	cJSON *kb = NULL;
@@ -222,11 +234,11 @@ static void do_pick(int i)
 	}
 	kb = row(kb, "📥 Из последнего релиза", 'r', i);
 	row(kb, "📎 Прислать файл", 'f', i);
-	if (!t->wifi) {
+	if (t->ble.dfu) {
 		row(kb, "↩️ Вернуть без прошивки", 'b', i);
 	}
 	row(kb, "Отмена", 'n', 0);
-	tg_send(text, kb);
+	show(msg, text, kb);
 }
 
 /* Сохранённые прошивки, подходящие узлу. */
@@ -316,8 +328,8 @@ static void on_progress(int pct)
 	if (!s_progress_msg) {
 		return;
 	}
-	if (pct == NODE_CHECK) {
-		snprintf(text, sizeof(text), "%s⏳ Готово, проверяю, запустился ли узел…", node_prefix());
+	if (pct < 0) {
+		snprintf(text, sizeof(text), "%s%s", node_prefix(), node_stage(pct));
 		tg_edit(s_progress_msg, text, NULL);
 		return;
 	}
@@ -382,32 +394,37 @@ static void show_queue(int msg)
 	static char text[4096];
 	char name[64], info[128], label[128];
 	cJSON *kb = NULL;
-	int on = 0, n = snprintf(text, sizeof(text), "📋 Прошить несколько узлов\nЗалью по одному. "
+	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "📋 Прошить несколько узлов\nЗалью по одному. "
 				 "При первой ошибке остановлюсь, остальные не трону.\n");
 
-	for (int i = 0; i < nodes_count() && node_ready(node_get(i)) && n < (int)sizeof(text) - 600; i++) {
+	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 600; i++) {
 		const int src = s_q_src[i];
 
 		node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
-		n += snprintf(text + n, sizeof(text) - n, "\n%s %d. %s · %s\n     %s%s%s\n",
-			      s_q_on[i] ? "☑️" : "▫️", i + 1, name, info,
+		n += snprintf(text + n, sizeof(text) - n, "\n%s %d. %s%s%s\n     %s%s%s\n",
+			      s_q_on[i] ? "☑️" : "▫️", i + 1, name, info[0] ? " · " : "", info,
 			      src == BATCH_NONE ? "🤷 подходящей прошивки нет"
+			      : src == BATCH_LEARN ? "📱 компаньон, плату узнаю после отметки"
 			      : src == BATCH_ASK ? "❓ подходит несколько прошивок, выбери"
 			      : src >= BATCH_REL ? "📥 " : "💾 ",
 			      src < 0 ? "" : batch_src_name(src),
 			      src >= 0 && batch_has(i, src) ? " (уже стоит)" : "");
-		if (src >= 0) {
+		if (src >= 0 || src == BATCH_LEARN) {
 			snprintf(label, sizeof(label), "%s %d. %s", s_q_on[i] ? "☑️" : "▫️", i + 1, name);
 			kb = row(kb, label, 'q', i);
 		}
-		if (src != BATCH_NONE) {
+		if (src != BATCH_NONE && src != BATCH_LEARN) {
 			snprintf(label, sizeof(label), "📦 Файл для %d. %s", i + 1, name);
 			kb = row(kb, label, 'h', i);
 		}
 		on += s_q_on[i];
+		learn += s_q_on[i] && src == BATCH_LEARN;
 	}
 	snprintf(text + n, sizeof(text) - n, "\n⚠️ Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.");
-	if (on) {
+	if (learn) { /* сначала платы: файл узлу подбираем по ней */
+		snprintf(label, sizeof(label), "🔗 Дальше: узнать платы (%d)", learn);
+		kb = row(kb, label, 'v', 0);
+	} else if (on) {
 		snprintf(label, sizeof(label), "🚀 Прошить отмеченные: %d", on);
 		kb = row(kb, label, 'Y', 0);
 	}
@@ -425,12 +442,35 @@ static void do_queue(void)
 	core_touch();
 	s_sel = -1;
 	for (int i = 0; i < MAX_DEV; i++) {
-		const bool ready = i < nodes_count() && node_ready(node_get(i));
-
-		s_q_src[i] = ready ? batch_default(i) : BATCH_NONE;
-		s_q_on[i] = s_q_src[i] >= 0 && !batch_has(i, s_q_src[i]);
+		s_q_src[i] = i < nodes_count() ? batch_default(i) : BATCH_NONE;
+		/* Компаньоны работают, и среди них бывают соседские: их отмечает только человек. */
+		s_q_on[i] = s_q_src[i] >= 0 && node_ready(node_get(i)) && !batch_has(i, s_q_src[i]);
 	}
 	show_queue(msg);
+}
+
+/* Узнать платы отмеченных компаньонов и подобрать им файлы. */
+static void learn_queue(void)
+{
+	uint32_t mask = 0;
+
+	for (int i = 0; i < nodes_count(); i++) {
+		mask |= s_q_on[i] && s_q_src[i] == BATCH_LEARN ? 1u << i : 0;
+	}
+	core_touch(); /* второе нажатие той же кнопки не сработает */
+	int msg = tg_send("🔗 Подключаюсь к отмеченным узлам, до полуминуты на каждый…", NULL);
+	const char *err = nodes_learn(mask);
+
+	for (int i = 0; i < nodes_count(); i++) {
+		if (mask & 1u << i) {
+			s_q_src[i] = batch_default(i);
+			s_q_on[i] = s_q_src[i] >= 0;
+		}
+	}
+	if (err) {
+		tg_send(err, NULL);
+	}
+	show_queue(err ? 0 : msg);
 }
 
 /* Файлы на выбор для узла очереди. */
@@ -490,7 +530,7 @@ static bool on_queue_button(char act, int i)
 {
 	const int node = act == 'J' ? i / 1000 : i;
 
-	if (!strchr("QqhJjY", act)) {
+	if (!strchr("QqhJjYv", act)) {
 		return false;
 	}
 	if (act == 'Q') {
@@ -499,13 +539,15 @@ static bool on_queue_button(char act, int i)
 		show_queue(s_cb_msg);
 	} else if (act == 'Y') {
 		run_queue();
-	} else if (i >= 0 && node < nodes_count() && node_ready(node_get(node))) {
+	} else if (act == 'v') {
+		learn_queue();
+	} else if (i >= 0 && node < nodes_count()) {
 		if (act == 'h') {
 			show_queue_files(node);
 			return true;
 		}
 		if (act == 'q') {
-			s_q_on[node] = !s_q_on[node] && s_q_src[node] >= 0;
+			s_q_on[node] = !s_q_on[node] && (s_q_src[node] >= 0 || s_q_src[node] == BATCH_LEARN);
 		} else if (batch_src_ok(node, i % 1000)) {
 			s_q_src[node] = i % 1000;
 			s_q_on[node] = true;
@@ -598,7 +640,7 @@ static void file_checked(int msg, const char *err)
 		return;
 	}
 	snprintf(text, sizeof(text),
-		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь выбери узел: отправь ему start ota и нажми «Поиск устройств».",
+		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь нажми «Поиск устройств» и выбери узел. Репитеру сначала отправь start ota.",
 		 fw->name, fw->board, (unsigned)(fw->img_size / 1024));
 	cJSON *kb = row(NULL, "🔍 Поиск устройств", 's', 0);
 
@@ -879,19 +921,20 @@ static void ask_setup(void)
 	cJSON *kb = row(NULL, "⚙️ Открыть настройку", 'o', 0);
 
 	row(kb, "🗑 Стереть и открыть", 'e', 0);
+	row(kb, "🧹 Стереть всё…", 'E', 0);
 	row(kb, "Отмена", 'n', 0);
 	tg_send("🔧 Настройка\n\n"
 		"Сначала прочитай, потом жми кнопку: после неё я отключусь от Telegram.\n\n"
 		"Как подключиться:\n"
 		"1️⃣ Будь рядом с платой, скопируй токен бота, если меняешь его\n"
 		"2️⃣ Нажми кнопку ниже и подожди, пока светодиод загорится радугой\n"
-		"3️⃣ В настройках WiFi телефона выбери сеть " PORTAL_SSID ", она без пароля\n"
+		"3️⃣ В настройках WiFi телефона выбери сеть " PORTAL_SSID ". Пароль: тот, что ты задал для сетей платы, сначала это " AP_PASS_DEFAULT "\n"
 		"4️⃣ Страница откроется сама. Если нет, набери в браузере http://192.168.4.1\n"
 		"5️⃣ Найди свою сеть, впиши данные и нажми «Сохранить и подключиться»\n"
 		"6️⃣ Верни телефон в обычный WiFi и жди «🟢 Обновлятор на связи»\n\n"
 		"⚙️ Открыть настройку: прежние данные останутся. Без изменений вернусь сам "
 		"через 10 минут.\n\n"
-		"🗑 Стереть и открыть: удалю WiFi, токен, Telegram ID, пароль страницы и ключ Gemini. Без новой настройки "
+		"🗑 Стереть и открыть: удалю WiFi, токен, Telegram ID, пароли, PIN и ключ Gemini. Пароль сети станет " AP_PASS_DEFAULT ". Без новой настройки "
 		"рядом с платой уже не вернусь.", kb);
 }
 
@@ -906,8 +949,41 @@ static void do_setup(bool erase)
 		cfg_request_portal("");
 	}
 	led_set(LED_SETUP);
-	tg_send(erase ? "🗑 Стёр, отключаюсь. Подключайся к сети " PORTAL_SSID ", шаги выше."
+	tg_send(erase ? "🗑 Стёр, отключаюсь. Подключайся к сети " PORTAL_SSID ", пароль " AP_PASS_DEFAULT "."
 		      : "⚙️ Отключаюсь. Подключайся к сети " PORTAL_SSID ", шаги выше.", NULL);
+	esp_restart();
+}
+
+static void ask_wipe(void)
+{
+	core_touch();
+	tg_send("🧹 Стереть всё?\n\n"
+		"Удалю настройки, пароли, ключ Gemini, все прошивки в памяти, журнал и подписи узлов. "
+		"Вернуть их будет нельзя.\n\n"
+		"Останется только прошивка обновлятора. Плата откроет сеть " PORTAL_SSID " и будет ждать "
+		"новую настройку рядом с собой.",
+		row(row(NULL, "🧹 Да, стереть всё", 'T', 0), "Отмена", 'n', 0));
+}
+
+static void do_wipe(void)
+{
+	char text[256];
+
+	core_touch();
+	int msg = tg_send("🧹 Стираю всё, это займёт до минуты. Не выключай плату…", NULL);
+	const char *err = lib_wipe();
+
+	if (!err && cfg_erase() != ESP_OK) {
+		err = "Не получилось стереть настройки";
+	}
+	if (err) {
+		snprintf(text, sizeof(text), "❌ %s", err);
+		show(msg, text, NULL);
+		return;
+	}
+	show(msg, "🧹 Всё стёрто, отключаюсь. Для новой настройки подключись к сети " PORTAL_SSID ", пароль " AP_PASS_DEFAULT ".", NULL);
+	led_set(LED_SETUP);
+	cfg_wipe_flash(); /* последним: до этого места подключение ещё нужно */
 	esp_restart();
 }
 
@@ -976,7 +1052,7 @@ static void on_text(const char *t)
 			 "📡 Обновлятор ZephCore\nby Shadow\n\n"
 			 "Обновляю узлы ZephCore по воздуху\n\n"
 			 "Как обновить узел:\n"
-			 "1️⃣ Отправь узлу start ota\n"
+			 "1️⃣ Репитеру отправь start ota, компаньон просто отключи от телефона\n"
 			 "2️⃣ Нажми «Поиск устройств» и выбери узел\n"
 			 "3️⃣ Возьми прошивку из памяти, из релиза или пришли файл:\n"
 			 "      • nRF52: …-OTA-….zip\n"
@@ -1052,6 +1128,10 @@ static void on_callback(cJSON *cb)
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
 		do_setup(act == 'e');
+	} else if (act == 'E') {
+		ask_wipe();
+	} else if (act == 'T') {
+		do_wipe();
 	} else if (act == 'n') {
 		core_touch();
 		s_sel = -1;

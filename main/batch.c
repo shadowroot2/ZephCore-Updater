@@ -71,15 +71,25 @@ static int prefer_lib(int k)
 	return net_local() ? BATCH_NONE : BATCH_REL + k;
 }
 
+/* Компаньону сами предлагаем только компаньона. */
+static bool role_ok(const target_t *t, const char *file) { return !t->comp || strstr(file, "-companion"); }
+
 int batch_default(int node)
 {
 	const target_t *t = node_get(node);
 	uint8_t mac[6];
 	int fit = BATCH_NONE, fits = 0, star = -1, stars = 0, same = -1, sames = 0;
+	bool other = false; /* есть файлы этой платы, но для другой роли */
 
+	if (!node_usable(t)) {
+		return t->comp ? BATCH_LEARN : BATCH_NONE;
+	}
 	node_mac(t, mac);
 	const jrn_t *j = jrn_last(mac);
 
+	if (j && !role_ok(t, j->file)) {
+		j = NULL; /* роль с тех пор сменили без нас */
+	}
 	/* Загрузчик не сообщает роль, а журнал её помнит: репитер не станет компаньоном. */
 	for (int k = 0; j && k < release_count(); k++) {
 		if (node_fits_name(t, release_file(k)->name) && fw_same_line(j->file, release_file(k)->name)) {
@@ -94,6 +104,10 @@ int batch_default(int node)
 		int src = n < lib_count() ? n : BATCH_REL + n - lib_count();
 
 		if (!batch_src_ok(node, src)) {
+			continue;
+		}
+		if (!role_ok(t, batch_src_name(src))) {
+			other = true;
 			continue;
 		}
 		fit = src;
@@ -111,13 +125,13 @@ int batch_default(int node)
 		return sames == 1 ? same
 		       : stars == 1 && fw_same_line(j->file, batch_src_name(star)) ? star : BATCH_ASK;
 	}
-	return stars == 1 ? star : fits > 1 ? BATCH_ASK : fit;
+	return stars == 1 ? star : fits > 1 || (!fits && other) ? BATCH_ASK : fit;
 }
 
 const char *batch_add(int node, int src)
 {
-	if (node < 0 || node >= nodes_count() || !node_ready(node_get(node))) {
-		return "Узел не ждёт прошивку";
+	if (node < 0 || node >= nodes_count() || !node_usable(node_get(node))) {
+		return "Плата этого узла ещё неизвестна, выбери его заново";
 	}
 	if (!batch_src_ok(node, src)) {
 		return "Файл не подходит узлу";
@@ -237,7 +251,7 @@ bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, si
 		add(out, len, "\n\n%s", why);
 	}
 	add(out, len, "%s", all ? "\n\nПроверь версии через удалённый CLI."
-		    : done + failed < s_n ? "\n\n⏸ Эти узлы не тронуты и ждут в режиме OTA." : "");
+		    : done + failed < s_n ? "\n\n⏸ Эти узлы не тронуты." : "");
 	op_result(all, out);
 	batch_clear();
 	return all;

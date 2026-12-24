@@ -18,6 +18,34 @@ static const struct { const char *board, *dfu; } NRF_BOARDS[] = {
 	{ "promicro_lr2021", "PROM_DFU" },
 };
 
+/* CONFIG_ZEPHCORE_BOARD_NAME из zephcore/boards/nrf52840/<плата>/board.conf: так плату называет
+ * сама прошивка. Имя файла начинается с имени папки. */
+static const struct { const char *board, *name; } NRF_NAMES[] = {
+	{ "gat562_30s", "GAT562 30S Mesh Kit" },
+	{ "heltec_t096", "Heltec T096" },
+	{ "heltec_t1", "Heltec Mesh Node T1" },
+	{ "heltec_t114", "Heltec T114" },
+	{ "ikoka_nano_30dbm", "Ikoka Nano-E22-30dBm (Xiao_nrf52)" },
+	{ "lilygo_techo", "LilyGo T-Echo" },
+	{ "lilygo_timpulse_plus", "LilyGo T-Impulse Plus" },
+	{ "meshtracker_x1", "MeshTracker X1" },
+	{ "muziworks_r1neo", "muzi works R1 Neo" },
+	{ "promicro_lr2021", "ProMicro LR2021" },
+	{ "promicro_sx1262", "ProMicro SX1262" },
+	{ "rak_wismesh_tag", "RAK WisMesh Tag" },
+	{ "rak3401_1watt", "RAK 3401" },
+	{ "rak4631", "RAK 4631" },
+	{ "sensecap_solar", "SenseCAP Solar" },
+	{ "t1000_e", "T1000-E" },
+	{ "thinknode_m1", "ThinkNode M1" },
+	{ "thinknode_m3", "ThinkNode M3" },
+	{ "thinknode_m6", "ThinkNode M6" },
+	{ "thinknode_m8", "ThinkNode M8" },
+	{ "wio_tracker_l1_1w", "Wio Tracker L1 Pro 1W" },
+	{ "wio_tracker_l1", "Wio Tracker L1" },
+	{ "xiao_nrf52840", "XIAO nRF52840" },
+};
+
 /* Все DEVICE_NAME из src/boards загрузчика OTAFIX (и TNM8 из ZephCore) */
 static const struct { const char *dfu, *model; } DFU_MODELS[] = {
 	{ "XIAO_DFU", "XIAO nRF52840" },     { "4631_DFU", "RAK4631" },
@@ -378,6 +406,45 @@ bool fw_name_fits_dfu(const char *name, const char *dfu_name)
 	snprintf(fw.board, sizeof(fw.board), "%.*s", (int)strcspn(name, "-"), name);
 	return fw_name_supported(name) && ends_with(name, ".zip") &&
 	       fw_match_dfu(&fw, dfu_name) == BOARD_MATCH;
+}
+
+const char *fw_nrf_board(const char *board_name)
+{
+	for (size_t i = 0; i < COUNT(NRF_NAMES); i++) {
+		if (strcmp(NRF_NAMES[i].name, board_name) == 0) {
+			return NRF_NAMES[i].board;
+		}
+	}
+	return NULL;
+}
+
+bool fw_esp_board(const char *board_name)
+{
+	for (size_t i = 0; i < COUNT(ESP_BOARDS); i++) {
+		if (strcmp(ESP_BOARDS[i].name, board_name) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+bool fw_name_fits_board(const char *name, const char *board_name)
+{
+	const char *b = fw_nrf_board(board_name);
+	const size_t n = strcspn(name, "-");
+
+	return b && fw_name_supported(name) && ends_with(name, ".zip") && strlen(b) == n &&
+	       strncmp(name, b, n) == 0;
+}
+
+bool fw_dfu_conflict(const char *board, const char *dfu_name)
+{
+	for (size_t i = 0; i < COUNT(NRF_BOARDS); i++) {
+		if (strcmp(NRF_BOARDS[i].board, board) == 0) {
+			return fw_dfu_model(dfu_name) && strcmp(NRF_BOARDS[i].dfu, dfu_name) != 0;
+		}
+	}
+	return false; /* имя загрузчика этой платы нам неизвестно */
 }
 
 bool fw_name_is_esp(const char *name)

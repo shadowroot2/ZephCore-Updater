@@ -20,6 +20,18 @@ static bool rd(void *c, uint32_t off, void *buf, uint32_t len)
 
 int main(int argc, char **argv)
 {
+	/* Плату назвал сам компаньон. */
+	assert(fw_name_fits_board("t1000_e-companion-OTA-1.zip", "T1000-E"));
+	assert(!fw_name_fits_board("t1000_e-companion-OTA-1.zip", "RAK 4631"));
+	assert(fw_name_fits_board("wio_tracker_l1_1w-companion-OTA-1.zip", "Wio Tracker L1 Pro 1W"));
+	assert(!fw_name_fits_board("wio_tracker_l1_1w-companion-OTA-1.zip", "Wio Tracker L1"));
+	assert(!fw_name_fits_board("wio_tracker_l1-companion-OTA-1.zip", "Wio Tracker L1 Pro 1W"));
+	assert(!fw_name_fits_board("xiao_nrf52840-companion-OTA-1.zip", "XIAO nRF54L15"));
+	assert(!fw_name_fits_board("t1000_e-companion-1.zip", "T1000-E") && !fw_nrf_board("") && !fw_nrf_board("Heltec V3"));
+	assert(fw_esp_board("Heltec V3") && !fw_esp_board("T1000-E"));
+	assert(fw_dfu_conflict("rak4631", "XIAO_DFU") && !fw_dfu_conflict("rak4631", "4631_DFU"));
+	assert(!fw_dfu_conflict("rak4631", "AdaDFU") && !fw_dfu_conflict("gat562_30s", "4631_DFU"));
+
 	fw_info_t fw;
 
 	for (int i = 1; i < argc; i++) {
@@ -88,6 +100,8 @@ int main(int argc, char **argv)
 	assert(fw_name_is_esp("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin"));
 	assert(!fw_name_is_esp("rak4631-repeater-OTA-1.zip"));
 
+	/* Рабочая сборка видит следующий релиз и не принимает свой за новый. */
+	assert(fw_ver_newer("1.3.1", "1.3.0-dev") && !fw_ver_newer("1.3.0", "1.3.0-dev"));
 	assert(fw_same_line("rak4631-repeater-OTA-1.zip", "rak4631-repeater-OTA-cb05.zip"));
 	assert(!fw_same_line("rak4631-repeater-OTA-1.zip", "rak4631-companion-OTA-1.zip"));
 	assert(!fw_same_line("lilygo_techo-companion-OTA-1.zip", "lilygo_techo-companion-433-OTA-1.zip"));

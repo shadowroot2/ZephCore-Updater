@@ -12,6 +12,9 @@
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
 #include "esp_log.h"
+#include "esp_partition.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "fw_store.h"
 #include "jrn.h"
 #include "led.h"
@@ -261,6 +264,33 @@ const char *lib_delete(int i)
 	core_touch();
 	op_result(!err, res);
 	return err;
+}
+
+const char *lib_wipe(void)
+{
+	const uint32_t step = 64 * 1024;
+	const esp_partition_t *p = esp_partition_find_first(ESP_PARTITION_TYPE_DATA, ESP_PARTITION_SUBTYPE_ANY, "lib");
+
+	if (!p) { /* старая разметка: стирать нечего */
+		return NULL;
+	}
+	if (s_ok) {
+		esp_vfs_littlefs_unregister("lib");
+	}
+	s_ok = false;
+	s_n = 0;
+	jrn_load(); /* файла больше нет: журнал в памяти тоже опустеет */
+	led_set(LED_FLASH);
+	for (uint32_t off = 0; off < p->size; off += step) {
+		op_status(off / (p->size / 100), "🧹 Стираю всё, не выключай плату…");
+		if (esp_partition_erase_range(p, off, step) != ESP_OK) {
+			led_set(LED_ERROR);
+			return "Память прошивок стёрлась не вся, повтори";
+		}
+		vTaskDelay(1); /* остальным задачам тоже нужно время */
+	}
+	ESP_LOGW(TAG, "память прошивок стёрта"); /* при включении создастся пустая */
+	return NULL;
 }
 
 const char *lib_star(int i)

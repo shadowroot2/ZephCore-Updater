@@ -25,10 +25,13 @@ static const ble_uuid128_t UUID_SVC = DFU_UUID(0x1530);
 static const ble_uuid128_t UUID_CTRL = DFU_UUID(0x1531);
 static const ble_uuid128_t UUID_PKT = DFU_UUID(0x1532);
 static const ble_uuid128_t UUID_REV = DFU_UUID(0x1534);
-/* Nordic UART: по нему узнаём компаньонов MeshCore/ZephCore */
-static const ble_uuid128_t UUID_NUS =
-	BLE_UUID128_INIT(0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3, 0xb5,
-			 0x01, 0x00, 0x40, 0x6e);
+/* Nordic UART: по нему узнаём компаньонов MeshCore/ZephCore и говорим с ними */
+#define NUS_UUID(x)                                                                          \
+	BLE_UUID128_INIT(0x9e, 0xca, 0xdc, 0x24, 0x0e, 0xe5, 0xa9, 0xe0, 0x93, 0xf3, 0xa3,   \
+			 0xb5, (x), 0x00, 0x40, 0x6e)
+static const ble_uuid128_t UUID_NUS = NUS_UUID(1);
+static const ble_uuid128_t UUID_NUS_RX = NUS_UUID(2); /* мы пишем узлу */
+static const ble_uuid128_t UUID_NUS_TX = NUS_UUID(3); /* узел отвечает уведомлениями */
 
 enum { OP_START = 1, OP_INIT, OP_RECV, OP_VALIDATE, OP_ACTIVATE, OP_RESET, OP_PRN = 8,
        OP_RESP = 16, OP_RCPT = 17 };
@@ -38,9 +41,17 @@ enum { RESP_OK = 1, RESP_BAD_STATE = 2, RESP_LINK_LOST = -1, RESP_TIMEOUT = -2 }
 #define MAX_PKT    244 /* MTU 247 - 3 */
 
 typedef struct { uint8_t len, d[20]; } note_t; /* len == 0: связь потеряна */
+typedef struct { uint8_t len, d[180]; } frame_t; /* кадр компаньона, MAX_FRAME_SIZE 176 */
+
+/* app/CompanionProtocol.h */
+enum { CMD_DEVICE_QUERY = 0x16, CMD_RUN_CLI = 0x42, PKT_ERROR = 0x01, PKT_DEVICE_INFO = 0x0D,
+       PKT_CLI_REPLY = 0x1D, PROTO_CLI = 14 };
 
 static SemaphoreHandle_t s_sync, s_op, s_upd;
-static QueueHandle_t s_notes;
+static QueueHandle_t s_notes, s_frames;
+static volatile int s_sec_rc, s_reason; /* чем кончилось сопряжение и почему оборвалась связь */
+static uint32_t s_pin;
+static uint16_t s_nus_rx, s_nus_tx;
 static volatile int s_op_rc;
 static volatile bool s_connected;
 static uint16_t s_conn = BLE_HS_CONN_HANDLE_NONE;
@@ -53,6 +64,8 @@ static ble_dev_t *s_found;
 static int s_found_n, s_found_max;
 
 /* ---------- Инициализация ---------- */
+
+void ble_store_config_init(void); /* в заголовках NimBLE его нет */
 
 static void on_sync(void)
 {
@@ -73,9 +86,18 @@ void ble_init(void)
 	s_op = xSemaphoreCreateBinary();
 	s_upd = xSemaphoreCreateBinary();
 	s_notes = xQueueCreate(16, sizeof(note_t));
+	s_frames = xQueueCreate(6, sizeof(frame_t));
 	esp_log_level_set("NimBLE", ESP_LOG_WARN); /* иначе в логе каждый пакет */
 	ESP_ERROR_CHECK(nimble_port_init());
 	ble_hs_cfg.sync_cb = on_sync;
+	/* Компаньон требует сопряжения с PIN и запоминания: PIN «вводим» мы, как телефон. */
+	ble_hs_cfg.sm_io_cap = BLE_HS_IO_KEYBOARD_ONLY;
+	ble_hs_cfg.sm_bonding = 1;
+	ble_hs_cfg.sm_mitm = 1;
+	ble_hs_cfg.sm_sc = 1;
+	ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC;
+	ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC;
+	ble_store_config_init();
 	ble_att_set_preferred_mtu(247);
 	nimble_port_freertos_init(host_task);
 	xSemaphoreTake(s_sync, portMAX_DELAY);
@@ -191,6 +213,7 @@ int ble_scan(ble_dev_t *out, int max, uint32_t ms)
 
 static int conn_event(struct ble_gap_event *ev, void *arg)
 {
+	static frame_t f; /* колбэк зовёт одна задача NimBLE */
 	note_t n = { 0 };
 
 	switch (ev->type) {
@@ -203,9 +226,15 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
 		break;
 	case BLE_GAP_EVENT_DISCONNECT:
 		ESP_LOGI(TAG, "отключение, причина 0x%x", ev->disconnect.reason);
+		s_reason = ev->disconnect.reason;
 		s_connected = false;
 		s_conn = BLE_HS_CONN_HANDLE_NONE;
 		xQueueSend(s_notes, &n, 0);
+		f.len = 0;
+		if (!xQueueSend(s_frames, &f, 0)) { /* полна: обрыв важнее старых кадров */
+			xQueueReset(s_frames);
+			xQueueSend(s_frames, &f, 0);
+		}
 		op_done(BLE_HS_ENOTCONN);
 		break;
 	case BLE_GAP_EVENT_CONN_UPDATE:
@@ -214,8 +243,27 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
 			xSemaphoreGive(s_upd);
 		}
 		break;
+	case BLE_GAP_EVENT_PASSKEY_ACTION:
+		if (ev->passkey.params.action == BLE_SM_IOACT_INPUT) {
+			struct ble_sm_io io = { .action = BLE_SM_IOACT_INPUT, .passkey = s_pin };
+
+			ble_sm_inject_io(ev->passkey.conn_handle, &io);
+		}
+		break;
+	case BLE_GAP_EVENT_ENC_CHANGE:
+		s_sec_rc = ev->enc_change.status;
+		op_done(ev->enc_change.status);
+		break;
 	case BLE_GAP_EVENT_NOTIFY_RX:
-		if (ev->notify_rx.attr_handle == s_ctrl) {
+		if (s_nus_tx && ev->notify_rx.attr_handle == s_nus_tx) {
+			uint16_t len = 0;
+
+			ble_hs_mbuf_to_flat(ev->notify_rx.om, f.d, sizeof(f.d), &len);
+			f.len = len;
+			if (len) {
+				xQueueSend(s_frames, &f, 0);
+			}
+		} else if (ev->notify_rx.attr_handle == s_ctrl) {
 			uint16_t len = 0;
 
 			ble_hs_mbuf_to_flat(ev->notify_rx.om, n.d, sizeof(n.d), &len);
@@ -258,6 +306,10 @@ static int chr_cb(uint16_t c, const struct ble_gatt_error *e, const struct ble_g
 		s_pkt = ch->val_handle;
 	} else if (ble_uuid_cmp(&ch->uuid.u, &UUID_REV.u) == 0) {
 		s_rev = ch->val_handle;
+	} else if (ble_uuid_cmp(&ch->uuid.u, &UUID_NUS_RX.u) == 0) {
+		s_nus_rx = ch->val_handle;
+	} else if (ble_uuid_cmp(&ch->uuid.u, &UUID_NUS_TX.u) == 0) {
+		s_nus_tx = ch->val_handle;
 	}
 	return 0;
 }
@@ -268,7 +320,7 @@ static int dsc_cb(uint16_t c, const struct ble_gatt_error *e, uint16_t chr,
 	if (e->status != 0) {
 		op_done(e->status == BLE_HS_EDONE ? 0 : e->status);
 	} else if (!s_cccd && ble_uuid_u16(&d->uuid.u) == BLE_GATT_DSC_CLT_CFG_UUID16) {
-		s_cccd = d->handle; /* первый после Control Point - его собственный */
+		s_cccd = d->handle; /* первый после характеристики - её собственный */
 	}
 	return 0;
 }
@@ -393,18 +445,18 @@ static void link_wait_close(void)
 	link_close();
 }
 
-static const char *link_open(const ble_dev_t *dev)
+static const char *link_connect(const ble_dev_t *dev)
 {
 	ble_addr_t a = { .type = dev->addr_type };
 	struct ble_gap_conn_params cp = {
 		.scan_itvl = 16, .scan_window = 16, .itvl_min = 12, .itvl_max = 24,
 		.supervision_timeout = 400,
 	};
-	const uint8_t on[2] = { 1, 0 };
-	const ble_uuid16_t ver = BLE_UUID16_INIT(0x2A26); /* Firmware Revision */
 
 	memcpy(a.val, dev->addr, 6);
 	s_svc_start = s_svc_end = s_ctrl = s_pkt = s_rev = s_cccd = s_revision = 0;
+	s_nus_rx = s_nus_tx = 0;
+	xQueueReset(s_frames);
 
 	if (OP(ble_gap_connect(s_own_addr, &a, 15000, &cp, conn_event, NULL), 18000) != 0) {
 		ble_gap_conn_cancel();
@@ -413,7 +465,18 @@ static const char *link_open(const ble_dev_t *dev)
 	xQueueReset(s_notes);
 	/* Отказ от большого MTU не ошибка: пойдём пакетами по 20 байт. */
 	(void)OP(ble_gattc_exchange_mtu(s_conn, mtu_cb, NULL), 10000);
+	return NULL;
+}
 
+static const char *link_open(const ble_dev_t *dev)
+{
+	const uint8_t on[2] = { 1, 0 };
+	const ble_uuid16_t ver = BLE_UUID16_INIT(0x2A26); /* Firmware Revision */
+	const char *err = link_connect(dev);
+
+	if (err) {
+		return err;
+	}
 	if (OP(ble_gattc_disc_svc_by_uuid(s_conn, &UUID_SVC.u, svc_cb, NULL), 15000) != 0 ||
 	    !s_svc_start ||
 	    OP(ble_gattc_disc_all_chrs(s_conn, s_svc_start, s_svc_end, chr_cb, NULL), 15000) != 0 ||
@@ -633,3 +696,194 @@ bool ble_dfu_came_back(const ble_dev_t *dev)
 }
 
 const char *ble_dfu_bootloader(void) { return s_boot_ver; }
+
+/* ---------- Компаньон: тот же протокол, что у приложения ---------- */
+
+static void forget(const ble_dev_t *dev)
+{
+	ble_addr_t a = { .type = dev->addr_type };
+
+	memcpy(a.val, dev->addr, 6);
+	ble_store_util_delete_peer(&a);
+}
+
+static const char *pair_error(int rc)
+{
+	const int sm = rc >= BLE_HS_ERR_SM_US_BASE && rc < BLE_HS_ERR_SM_PEER_BASE + 0x100 ? rc & 0xFF : 0;
+
+	ESP_LOGW(TAG, "сопряжение: 0x%x, причина обрыва 0x%x", rc, s_reason);
+	if (sm == BLE_SM_ERR_PASSKEY || sm == BLE_SM_ERR_CONFIRM_MISMATCH || sm == BLE_SM_ERR_DHKEY ||
+	    (!s_connected && (s_reason & 0xFF) == BLE_ERR_AUTH_FAIL)) {
+		return "PIN не подошёл. Проверь его в узле (get pin) и в настройках обновлятора";
+	}
+	return "Узел не дал подключиться с PIN, попробуй ещё раз";
+}
+
+/* Подключиться, ввести PIN и подписаться на ответы. */
+static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
+{
+	const uint8_t on[2] = { 1, 0 };
+	struct ble_gap_conn_desc d = { 0 };
+
+	/* Каждый раз знакомимся заново: старый ключ мог пропасть у узла вместе с настройками. */
+	forget(dev);
+	const char *err = link_connect(dev);
+
+	if (err) {
+		return "Не смог подключиться к узлу. Отключи его от телефона и подойди ближе";
+	}
+	s_pin = pin;
+	s_reason = 0;
+	s_sec_rc = -1;
+	int rc = OP(ble_gap_security_initiate(s_conn), 30000);
+
+	/* Следом за отказом узел рвёт связь: настоящая причина в s_sec_rc. */
+	rc = s_sec_rc > 0 ? s_sec_rc : rc;
+	if (rc != 0) {
+		err = pair_error(rc);
+		link_close();
+		return err;
+	}
+	if (ble_gap_conn_find(s_conn, &d) != 0 || !d.sec_state.authenticated) {
+		link_close();
+		return "Узел подключился без проверки PIN, команды ему не отправляю";
+	}
+	if (OP(ble_gattc_disc_svc_by_uuid(s_conn, &UUID_NUS.u, svc_cb, NULL), 15000) != 0 ||
+	    !s_svc_start ||
+	    OP(ble_gattc_disc_all_chrs(s_conn, s_svc_start, s_svc_end, chr_cb, NULL), 15000) != 0 ||
+	    !s_nus_rx || !s_nus_tx ||
+	    OP(ble_gattc_disc_all_dscs(s_conn, s_nus_tx, s_svc_end, dsc_cb, NULL), 15000) != 0 ||
+	    !s_cccd || write_rsp(s_cccd, on, sizeof(on)) != 0) {
+		link_close();
+		return "Узел не ответил как компаньон";
+	}
+	return NULL;
+}
+
+static void comp_close(const ble_dev_t *dev)
+{
+	link_close();
+	forget(dev);
+}
+
+/* Отправить кадр и дождаться ответа want или ошибки. Остальное (новые сообщения) пропускаем.
+ * Возвращает тип ответа, 0 - ответа нет, -1 - кадр не ушёл. */
+static int ask(const uint8_t *d, uint16_t len, uint8_t want, frame_t *f, uint32_t ms)
+{
+	if (write_rsp(s_nus_rx, d, len) != 0) {
+		return -1;
+	}
+	TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(ms);
+
+	for (;;) {
+		int32_t left = (int32_t)(end - xTaskGetTickCount());
+
+		if (left <= 0 || !xQueueReceive(s_frames, f, left) || f->len == 0) {
+			return 0;
+		}
+		if (f->d[0] == want || f->d[0] == PKT_ERROR) {
+			return f->d[0];
+		}
+	}
+}
+
+/* Ответ: тип, версия протокола, 2 лимита, PIN (4), дата (12), плата (40), версия (20). */
+static const char *query(ble_comp_t *out)
+{
+	static frame_t f;
+	const uint8_t q[] = { CMD_DEVICE_QUERY, PROTO_CLI };
+
+	if (ask(q, sizeof(q), PKT_DEVICE_INFO, &f, 10000) != PKT_DEVICE_INFO || f.len < 80) {
+		return "Узел не сообщил модель платы";
+	}
+	memset(out, 0, sizeof(*out));
+	memcpy(out->board, f.d + 20, 40);
+	memcpy(out->ver, f.d + 60, 20);
+	ESP_LOGI(TAG, "компаньон: %s, версия %s, протокол %u", out->board, out->ver, f.d[1]);
+	if (f.d[1] < PROTO_CLI) {
+		return "Прошивка узла не принимает команды по BLE: нужна ZephCore поновее. "
+		       "Переведи его в OTA сам, командой start ota";
+	}
+	return NULL;
+}
+
+const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)
+{
+	const char *err = comp_open(dev, pin);
+
+	if (!err) {
+		err = query(out);
+	}
+	comp_close(dev);
+	return err;
+}
+
+/* Загрузчик прибавляет к младшему байту MAC единицу (dfu_transport_ble.c: addr.addr[0] += 1). */
+static bool same_node(const ble_dev_t *app, const ble_dev_t *dfu)
+{
+	return memcmp(app->addr + 1, dfu->addr + 1, 5) == 0 &&
+	       (dfu->addr[0] == (uint8_t)(app->addr[0] + 1) || dfu->addr[0] == app->addr[0]);
+}
+
+static const char *wait_dfu(const ble_dev_t *dev, ble_dev_t *dfu)
+{
+	static ble_dev_t found[12];
+	int back = 0;
+
+	for (int k = 0; k < 12; k++) {
+		int n = ble_scan(found, 12, 5000);
+
+		for (int i = 0; i < n; i++) {
+			if (found[i].dfu && same_node(dev, &found[i])) {
+				*dfu = found[i];
+				ESP_LOGI(TAG, "узел в загрузчике: %s", dfu->name);
+				return NULL;
+			}
+			/* Первый поиск может застать узел ещё до перезагрузки. */
+			if (!found[i].dfu && k && memcmp(found[i].addr, dev->addr, 6) == 0 && ++back == 2) {
+				return "Узел перезагрузился, но не вошёл в OTA. Нужен загрузчик OTAFIX";
+			}
+		}
+	}
+	return "Узел ушёл в OTA, но я его не вижу. Подойди ближе, нажми «Поиск устройств» и выбери его "
+	       "среди ждущих прошивку";
+}
+
+const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *board, ble_dev_t *dfu,
+			       bool *sent)
+{
+	static const char CMD[] = "\x42start ota"; /* CMD_RUN_CLI и строка */
+	static frame_t f;
+	ble_comp_t info;
+
+	*sent = false;
+	const char *err = comp_open(dev, pin);
+
+	if (!err) {
+		err = query(&info);
+	}
+	if (!err && strcmp(info.board, board) != 0) {
+		err = "Узел сообщил другую модель платы, найди его заново";
+	}
+	if (!err) {
+		int r = ask((const uint8_t *)CMD, sizeof(CMD) - 1, PKT_CLI_REPLY, &f, 10000);
+
+		if (r < 0) {
+			err = "Связь с узлом оборвалась, попробуй ещё раз";
+		} else if (r == PKT_ERROR) {
+			err = "Узел не принял start ota";
+		} else if (r == PKT_CLI_REPLY && (f.len < 3 || memcmp(f.d + 1, "OK", 2) != 0)) {
+			ESP_LOGW(TAG, "start ota: %.*s", f.len - 1, (char *)f.d + 1);
+			err = "Узел отказался перейти в OTA";
+		} else {
+			/* Нет ответа - команда всё равно могла дойти: ищем загрузчик. */
+			*sent = true;
+		}
+	}
+	/* Узел перезагрузится сам примерно через 2 секунды. */
+	for (int i = 0; *sent && i < 100 && s_connected; i++) {
+		vTaskDelay(pdMS_TO_TICKS(100));
+	}
+	comp_close(dev);
+	return err ? err : wait_dfu(dev, dfu);
+}

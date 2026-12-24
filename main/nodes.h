@@ -14,6 +14,10 @@ typedef struct {
 	bool wifi;
 	ble_dev_t ble;
 	net_ap_t ap;
+	bool comp;       /* компаньон: видели его в обычном режиме */
+	char board[41];  /* плату назвала сама прошивка; пусто - ещё не спрашивали */
+	char ver[21];
+	char air[32];    /* имя компаньона из эфира: у загрузчика его уже нет */
 } target_t;
 
 void nodes_init(void);
@@ -51,7 +55,12 @@ int nodes_scan(void);
 uint32_t nodes_scan_id(void);
 int nodes_count(void);
 const target_t *node_get(int i);
-bool node_ready(const target_t *t);
+bool node_ready(const target_t *t); /* уже ждёт прошивку */
+/* Можно прошивать: ждёт прошивку или это компаньон, чью плату уже узнали. */
+bool node_usable(const target_t *t);
+/* Подключиться к компаньонам из маски и узнать их платы: без этого файл не подобрать.
+ * NULL, если узнали все. */
+const char *nodes_learn(uint32_t mask);
 const char *node_dot(const target_t *t);
 /* name - подпись или имя из эфира, info - подробности, может быть пустой */
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen);
@@ -64,13 +73,15 @@ board_match_t node_match(const target_t *t);
 /* Подходит ли файл релиза с таким именем. */
 bool node_fits_name(const target_t *t, const char *file);
 
-/* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск */
+/* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск, NODE_OTA - переводим в OTA */
 #define NODE_CHECK (-1)
+#define NODE_OTA   (-2)
+const char *node_stage(int pct); /* текст для отрицательных pct */
 typedef void (*node_progress_fn)(int pct);
 /* Строка перед ходом работы, когда узлов несколько. Пустая - убрать. */
 void node_set_prefix(const char *s);
 const char *node_prefix(void);
-/* Залить скачанный файл / вывести из OTA. out - итог для человека. */
+/* Залить скачанный файл (компаньона сначала сам переведёт в OTA) / вывести из OTA. out - итог для человека. */
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len);
 

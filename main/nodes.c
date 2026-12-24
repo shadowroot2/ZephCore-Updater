@@ -9,6 +9,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "fw_store.h"
+#include "cfg.h"
 #include "dl.h"
 #include "jrn.h"
 #include "led.h"
@@ -109,7 +110,15 @@ void core_touch(void)
 
 static const uint8_t *dev_mac(const target_t *t) { return t->wifi ? t->ap.bssid : t->ble.addr; }
 
-void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, dev_mac(t), 6); }
+/* MAC у узла nRF52 один, но загрузчик прибавляет к нему единицу. Ключом служит MAC загрузчика:
+ * подпись и журнал общие для обоих режимов. */
+void node_mac(const target_t *t, uint8_t out[6])
+{
+	memcpy(out, dev_mac(t), 6);
+	if (!t->wifi && !t->ble.dfu) {
+		out[0]++;
+	}
+}
 
 static void mac_key(const uint8_t m[6], char out[16])
 {
@@ -170,9 +179,14 @@ bool node_alias(const uint8_t mac[6], char *out, size_t len)
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
 {
 	const uint8_t *m = dev_mac(t);
-	const char *model = t->wifi ? "ESP32-репитер" : t->ble.dfu ? fw_dfu_model(t->ble.name) : NULL;
-	const char *air = model ? model : t->ble.name[0] ? t->ble.name : "Без имени";
-	const bool alias = node_alias(m, name, nlen);
+	const char *model = t->wifi ? "ESP32-репитер" : t->board[0] ? t->board
+			    : t->ble.dfu ? fw_dfu_model(t->ble.name) : NULL;
+	const char *air = t->air[0] ? t->air : model ? model : t->ble.name[0] ? t->ble.name : "Без имени";
+	uint8_t key[6];
+
+	node_mac(t, key);
+	/* Раньше компаньона в обычном режиме подписывали по его собственному MAC. */
+	const bool alias = node_alias(key, name, nlen) || (!t->ble.dfu && node_alias(m, name, nlen));
 
 	if (!alias) {
 		snprintf(name, nlen, "%s", air);
@@ -180,10 +194,13 @@ void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_
 	/* Хвост MAC нужен узлам в OTA: у них вместо имени модель платы.
 	 * У BLE-адреса NimBLE младший байт первый, у BSSID - последний. */
 	if (t->wifi || t->ble.dfu) {
-		snprintf(info, ilen, "%s%s%02X:%02X", alias ? air : "", alias ? " · " : "",
+		const char *what = t->air[0] && model ? model : alias ? air : "";
+
+		snprintf(info, ilen, "%s%s%02X:%02X", what, what[0] ? " · " : "",
 			 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
 	} else {
-		snprintf(info, ilen, "%s", alias ? air : "");
+		snprintf(info, ilen, "%s%s%s%s%s", alias ? air : "", alias && t->board[0] ? " · " : "", t->board,
+			 t->ver[0] ? " · " : "", t->ver);
 	}
 	utf8_clean(name);
 	utf8_clean(info);
@@ -198,7 +215,10 @@ bool node_set_alias(int i, const char *alias)
 	if (err != ESP_OK) {
 		return false;
 	}
-	mac_key(dev_mac(&s_dev[i]), key);
+	uint8_t mac[6];
+
+	node_mac(&s_dev[i], mac);
+	mac_key(mac, key);
 	err = nvs_set_str(h, key, alias);
 	if (err == ESP_OK) {
 		err = nvs_commit(h);
@@ -213,12 +233,36 @@ uint32_t nodes_scan_id(void) { return s_scan_id; }
 int nodes_count(void) { return s_dev_n; }
 const target_t *node_get(int i) { return &s_dev[i]; }
 bool node_ready(const target_t *t) { return t->wifi || t->ble.dfu; }
+bool node_usable(const target_t *t) { return node_ready(t) || (t->comp && t->board[0]); }
+
+/* Узел мог сменить режим с прошлого поиска: плата и имя остаются за ним. */
+static void remember(target_t *t, const target_t *old, int n)
+{
+	uint8_t a[6], b[6];
+
+	node_mac(t, a);
+	for (int i = 0; i < n; i++) {
+		node_mac(&old[i], b);
+		if (!old[i].wifi && old[i].comp && memcmp(a, b, 6) == 0) {
+			t->comp = true;
+			memcpy(t->board, old[i].board, sizeof(t->board));
+			if (!t->air[0]) {
+				memcpy(t->air, old[i].air, sizeof(t->air));
+			}
+			return;
+		}
+	}
+}
 
 int nodes_scan(void)
 {
 	static ble_dev_t ble[MAX_DEV];
+	static target_t old[MAX_DEV];
+	const int old_n = s_dev_n;
 	net_ap_t ap[4];
 	int ready = 0;
+
+	memcpy(old, s_dev, sizeof(old));
 
 	op_status(-1, "🔍 Ищу узлы рядом, около 10 секунд…");
 	led_set(LED_SCAN);
@@ -238,7 +282,13 @@ int nodes_scan(void)
 	for (int pass = 0; pass < 2; pass++) {
 		for (int i = 0; i < nb; i++) {
 			if (ble[i].dfu == (pass == 0)) {
-				s_dev[s_dev_n++] = (target_t){ .ble = ble[i] };
+				target_t *t = &s_dev[s_dev_n++];
+
+				*t = (target_t){ .ble = ble[i], .comp = !ble[i].dfu };
+				if (t->comp) {
+					strlcpy(t->air, ble[i].name, sizeof(t->air));
+				}
+				remember(t, old, old_n);
 			}
 		}
 		if (pass == 0) {
@@ -255,11 +305,57 @@ int nodes_scan(void)
 	return ready;
 }
 
+const char *nodes_learn(uint32_t mask)
+{
+	static char res[512];
+	const char *first = NULL;
+	char name[64], info[128];
+	int n = 0;
+
+	res[0] = 0;
+	led_set(LED_SCAN);
+	for (int i = 0; i < s_dev_n; i++) {
+		target_t *t = &s_dev[i];
+		ble_comp_t c;
+
+		if (!(mask & 1u << i) || node_usable(t)) {
+			continue;
+		}
+		node_describe(t, name, sizeof(name), info, sizeof(info));
+		op_status(-1, "🔗 Подключаюсь к узлу %s и узнаю плату…", name);
+		const char *err = ble_comp_info(&t->ble, cfg()->ble_pin, &c);
+
+		if (!err && !fw_nrf_board(c.board)) {
+			err = fw_esp_board(c.board) ? "это ESP32, такие компаньоны по BLE я пока не обновляю"
+						    : "плата мне незнакома, прошить её не смогу";
+		}
+		if (!err) {
+			memcpy(t->board, c.board, sizeof(t->board));
+			memcpy(t->ver, c.ver, sizeof(t->ver));
+			continue;
+		}
+		n += snprintf(res + n, sizeof(res) - n, "%s❌ %s: %s", n ? "\n" : "", name, err);
+		n = n < (int)sizeof(res) ? n : (int)sizeof(res) - 1;
+		first = res;
+	}
+	utf8_clean_text(res);
+	led_set(first ? LED_ERROR : LED_OK);
+	core_touch();
+	op_result(!first, first ? first : "✅ Платы узнал, выбери прошивку");
+	return first;
+}
+
 board_match_t node_match(const target_t *t)
 {
 	const fw_info_t *fw = fw_store_get();
 
 	if (!fw || fw->kind != (t->wifi ? FW_ESP_BIN : FW_NRF_ZIP)) {
+		return BOARD_MISMATCH;
+	}
+	if (t->board[0]) { /* плату назвала сама прошивка, это точнее имени загрузчика */
+		return fw_name_fits_board(fw->name, t->board) ? BOARD_MATCH : BOARD_MISMATCH;
+	}
+	if (!node_ready(t)) {
 		return BOARD_MISMATCH;
 	}
 	/* Плату WiFi-узла узнаем только после подключения, из /identity. */
@@ -268,7 +364,9 @@ board_match_t node_match(const target_t *t)
 
 bool node_fits_name(const target_t *t, const char *file)
 {
-	return t->wifi ? fw_name_is_esp(file) : fw_name_fits_dfu(file, t->ble.name);
+	return t->wifi ? fw_name_is_esp(file)
+	       : t->board[0] ? fw_name_fits_board(file, t->board)
+			     : t->ble.dfu && fw_name_fits_dfu(file, t->ble.name);
 }
 
 /* ---------- Файл ---------- */
@@ -337,35 +435,78 @@ void node_set_prefix(const char *s)
 static void journal(const target_t *t, const char *board, const char *err)
 {
 	const uint8_t *m = dev_mac(t);
-	const char *model = board[0] ? board : t->wifi ? "ESP32-репитер" : fw_dfu_model(t->ble.name);
+	const char *model = board[0] ? board : t->wifi ? "ESP32-репитер" : t->board[0] ? t->board
+			    : fw_dfu_model(t->ble.name);
 	char node[96];
+	uint8_t mac[6];
+
+	node_mac(t, mac);
 
 	snprintf(node, sizeof(node), "%.32s · %02X:%02X", model ? model : t->ble.name,
 		 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
-	jrn_add(m, s_st.who, node, fw_store_get()->name, err);
+	jrn_add(mac, s_st.who, node, fw_store_get()->name, err);
+}
+
+const char *node_stage(int pct)
+{
+	return pct == NODE_OTA ? "🔗 Подключаюсь к узлу и перевожу его в OTA, это до полутора минут…"
+			       : "⏳ Готово, проверяю, запустился ли узел…";
 }
 
 /* Проценты видят все: веб-страница через op_status, бот через s_cb. */
 static void on_progress(int pct)
 {
-	op_status(pct, "%s%s", s_prefix, pct == NODE_CHECK ? "⏳ Готово, проверяю, запустился ли узел…"
-							   : "⏳ Заливаю прошивку…");
+	op_status(pct < 0 ? -1 : pct, "%s%s", s_prefix, pct < 0 ? node_stage(pct) : "⏳ Заливаю прошивку…");
 	s_cb(pct);
+}
+
+/* Компаньон в обычном режиме: выполнить start ota и дождаться его загрузчика.
+ * *touched: узел уже перезагружался. */
+static const char *enter_ota(target_t *t, bool *touched)
+{
+	ble_dev_t dfu;
+
+	on_progress(NODE_OTA);
+	const char *err = ble_comp_start_ota(&t->ble, cfg()->ble_pin, t->board, &dfu, touched);
+
+	if (err) {
+		return err;
+	}
+	t->ble = dfu;
+	t->ver[0] = 0; /* версию скоро сменим */
+	if (fw_dfu_conflict(fw_store_get()->board, dfu.name)) {
+		err = ble_dfu_leave(&dfu);
+		return err ? "Загрузчик от другой платы, прошивать не стал. Узел ждёт в режиме OTA"
+			   : "Загрузчик от другой платы, прошивать не стал. Вернул узел в обычный режим";
+	}
+	return NULL;
 }
 
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 {
-	const target_t t = s_dev[i];
+	target_t t = s_dev[i];
 	const char *err;
 	char node[96] = "";
-	bool not_started = false;
+	bool not_started = false, touched = false;
 
-	if (!node_ready(&t) || node_match(&t) == BOARD_MISMATCH) {
+	if (!node_usable(&t) || node_match(&t) == BOARD_MISMATCH) {
 		snprintf(out, len, "❌ Файл не подходит этому узлу");
 		op_result(false, out);
 		return false;
 	}
 	s_cb = cb;
+	if (!node_ready(&t)) {
+		led_set(LED_FLASH);
+		err = enter_ota(&t, &touched);
+		s_dev[i] = t; /* теперь это узел в OTA: повтор пойдёт сразу в загрузчик */
+		if (err) {
+			led_set(LED_ERROR);
+			ESP_LOGI(TAG, "перевод в OTA: %s", err);
+			snprintf(out, len, "❌ %s%s", err, touched ? "" : "\n\nУзел не тронут, работает как раньше.");
+			op_result(false, out);
+			return false;
+		}
+	}
 	op_status(-1, "%s%s", s_prefix, t.wifi ? "⏳ Ушёл на точку узла, пару минут меня не будет в сети…"
 					       : "⏳ Подключаюсь к узлу по BLE…");
 	led_set(LED_FLASH);

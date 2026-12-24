@@ -25,6 +25,8 @@ const char *lib_save_current(void);
 /* Достать файл в fw_store и проверить. NULL при успехе. */
 const char *lib_load(int i);
 const char *lib_delete(int i);
+/* Физически стереть прошивки, отметки и журнал. До перезагрузки память недоступна. */
+const char *lib_wipe(void);
 /* Поставить или снять отметку «для автопрошивки». */
 const char *lib_star(int i);
 /* Автопрошивка: найти единственный ждущий узел и залить однозначно подходящий файл.
