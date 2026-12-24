@@ -88,6 +88,12 @@ int main(int argc, char **argv)
 	assert(fw_name_is_esp("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin"));
 	assert(!fw_name_is_esp("rak4631-repeater-OTA-1.zip"));
 
+	assert(fw_same_line("rak4631-repeater-OTA-1.zip", "rak4631-repeater-OTA-cb05.zip"));
+	assert(!fw_same_line("rak4631-repeater-OTA-1.zip", "rak4631-companion-OTA-1.zip"));
+	assert(!fw_same_line("lilygo_techo-companion-OTA-1.zip", "lilygo_techo-companion-433-OTA-1.zip"));
+	assert(fw_same_line("heltec_wifi_lora32_v4-repeater-1-update.bin", "heltec_wifi_lora32_v4-repeater-2-update.bin"));
+	assert(!fw_same_line("a.zip", "a.zip") && !fw_same_line("", ""));
+
 	strcpy(fw.board, "xiao_nrf52840");
 	assert(fw_match_dfu(&fw, "XIAO_DFU") == BOARD_MATCH);
 	assert(fw_match_dfu(&fw, "TNM6_DFU") == BOARD_MISMATCH);

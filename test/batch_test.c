@@ -1,0 +1,156 @@
+/* Очередь и журнал без платы: узлы, память, релиз и заливка подставные.
+ * cc -Wall -Wextra -DJRN_PATH='"/tmp/zu-journal"' -I test/stub -I main test/batch_test.c \
+ *    main/batch.c main/jrn.c main/fw_pkg.c -o test/batch_test && test/batch_test */
+#include "batch.h"
+#include "fw_store.h"
+#include "jrn.h"
+#include "lib.h"
+#include "release.h"
+
+#include <assert.h>
+#include <stdio.h>
+#include <string.h>
+#include <unistd.h>
+
+static target_t dev[3];
+static lib_file_t lib[8];
+static rel_file_t rel[8];
+static int ndev = 3, nlib, nrel, flashed, fail_at = -1, stop_at = -1, loads, fetched;
+static bool local, alias;
+static fw_info_t cur;
+static uint32_t cur_size;
+static char last_res[2000];
+
+int nodes_count(void) { return ndev; }
+const target_t *node_get(int i) { return &dev[i]; }
+bool node_ready(const target_t *t) { return t->ble.dfu; }
+void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, t->ble.addr, 6); }
+bool node_alias(const uint8_t m[6], char *o, size_t n) { (void)m; if (alias) snprintf(o, n, "Балкон"); return alias; }
+bool node_fits_name(const target_t *t, const char *f) { return fw_name_fits_dfu(f, t->ble.name); }
+void node_describe(const target_t *t, char *n, size_t nl, char *i, size_t il)
+{ snprintf(n, nl, "Узел %d", t->ble.addr[0]); snprintf(i, il, "%s", t->ble.name); }
+void node_set_prefix(const char *s) { (void)s; }
+void utf8_clean(char *s) { (void)s; }
+void op_result(bool ok, const char *t) { (void)ok; snprintf(last_res, sizeof(last_res), "%s", t); }
+bool net_local(void) { return local; }
+int lib_count(void) { return nlib; }
+const lib_file_t *lib_get(int i) { return &lib[i]; }
+bool lib_has(const char *n, uint32_t s)
+{ for (int i = 0; i < nlib; i++) if (lib[i].size == s && !strcmp(lib[i].name, n)) return true; return false; }
+int release_count(void) { return nrel; }
+const rel_file_t *release_file(int i) { return &rel[i]; }
+const fw_info_t *fw_store_get(void) { return cur.name[0] ? &cur : NULL; }
+uint32_t fw_store_size(void) { return cur_size; }
+const char *lib_load(int i) { strcpy(cur.name, lib[i].name); cur_size = lib[i].size; loads++; return NULL; }
+const char *lib_fetch_release(int k)
+{ /* как на плате: скачанный файл попадает в память и сдвигает номера */
+	strcpy(cur.name, rel[k].name); cur_size = rel[k].size; fetched++;
+	memmove(lib + 1, lib, sizeof(lib[0]) * nlib++);
+	lib[0] = (lib_file_t){ .size = rel[k].size };
+	strcpy(lib[0].name, rel[k].name);
+	return NULL;
+}
+bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
+{
+	(void)cb;
+	assert(node_fits_name(&dev[i], cur.name));
+	if (stop_at == flashed) batch_stop();
+	bool ok = flashed++ != fail_at;
+	snprintf(out, len, ok ? "ок" : "❌ обрыв");
+	jrn_add(dev[i].ble.addr, 1, "RAK4631 · 00:01", cur.name, ok ? NULL : "обрыв");
+	return ok;
+}
+static void say(const char *t) { (void)t; }
+static void node(int i, const char *boot, bool dfu)
+{ memset(&dev[i], 0, sizeof(dev[i])); dev[i].ble.addr[0] = i + 1; dev[i].ble.dfu = dfu; strcpy(dev[i].ble.name, boot); }
+static void L(const char *n, uint32_t s, bool star) { lib[nlib] = (lib_file_t){ .size = s, .star = star }; strcpy(lib[nlib++].name, n); }
+static void R(const char *n, uint32_t s) { memset(&rel[nrel], 0, sizeof(rel[0])); rel[nrel].size = s; strcpy(rel[nrel++].name, n); }
+static void reset(void) { nlib = nrel = flashed = loads = fetched = 0; fail_at = stop_at = -1; local = false; cur.name[0] = 0; unlink(JRN_PATH); jrn_load(); }
+
+int main(void)
+{
+	char out[1536], s[64];
+
+	node(0, "4631_DFU", true); node(1, "4631_DFU", true); node(2, "XIAO_DFU", true);
+	reset();
+	assert(batch_default(0) == BATCH_NONE);
+	L("rak4631-repeater-OTA-1.zip", 10, false);
+	assert(batch_default(0) == 0 && batch_default(2) == BATCH_NONE);
+	R("rak4631-repeater-OTA-1.zip", 10); /* та же копия - выбора нет */
+	assert(batch_default(0) == 0 && !batch_src_ok(0, BATCH_REL));
+	R("rak4631-companion-OTA-2.zip", 20);
+	assert(batch_default(0) == BATCH_ASK);
+	local = true; /* без интернета релиз не предлагаем */
+	assert(batch_default(0) == 0 && !batch_src_ok(0, BATCH_REL + 1));
+	local = false;
+	lib[0].star = true;
+	assert(batch_default(0) == 0);
+
+	/* Журнал помнит роль: компаньону не предложим отмеченный репитер. */
+	jrn_add(dev[0].ble.addr, 1, "n", "rak4631-companion-OTA-1.zip", NULL);
+	assert(batch_default(0) == BATCH_REL + 1 && batch_default(1) == 0);
+	assert(jrn_other_build(jrn_get(0)) && !batch_has(0, BATCH_REL + 1));
+	nrel = 1;
+	assert(batch_default(0) == BATCH_ASK && !jrn_other_build(jrn_get(0)));
+	nrel = 2;
+	jrn_add(dev[0].ble.addr, 1, "n", "rak4631-companion-OTA-2.zip", NULL);
+	assert(batch_has(0, BATCH_REL + 1) && !jrn_other_build(jrn_get(0)));
+	assert(jrn_is_last(0) && !jrn_is_last(1));
+
+	/* Разбор списка со страницы. */
+	assert(batch_parse("") && batch_parse("0") && batch_parse("0:") && batch_parse("0:x") && batch_parse("9:0"));
+	assert(batch_parse("0:0,0:0") && batch_parse("2:0") && batch_parse("0:99") && batch_parse("-1:0") && batch_parse("0:-1"));
+	assert(!batch_parse("0:0,1:101") && batch_count() == 2);
+	dev[1].ble.dfu = false;
+	assert(batch_parse("1:0"));
+	dev[1].ble.dfu = true;
+
+	/* Три узла, скачивание сдвигает номера памяти, одинаковый файл читаем один раз. */
+	reset();
+	L("xiao_nrf52840-repeater-OTA-1.zip", 5, false);
+	R("rak4631-repeater-OTA-9.zip", 9);
+	assert(!batch_parse("0:100,1:100,2:0") && batch_run(NULL, say, out, sizeof(out)));
+	assert(flashed == 3 && fetched == 1 && loads == 1 && strstr(out, "прошито 3 из 3") && !batch_count() && !batch_running());
+	puts(out);
+
+	/* Ошибка на втором: третий не тронут. */
+	reset();
+	L("rak4631-repeater-OTA-1.zip", 1, false); L("xiao_nrf52840-repeater-OTA-1.zip", 5, false);
+	fail_at = 1;
+	assert(!batch_parse("0:0,1:0,2:1") && !batch_run(NULL, say, out, sizeof(out)));
+	assert(flashed == 2 && strstr(out, "прошито 1 из 3") && strstr(out, "⏸ Узел 3") && strstr(out, "❌ обрыв"));
+	assert(!strcmp(out, last_res) && !jrn_get(0)->ok);
+	puts(out);
+
+	/* Остановка: текущий узел доделан, следующий не начат. */
+	reset();
+	L("rak4631-repeater-OTA-1.zip", 1, false);
+	stop_at = 0;
+	assert(!batch_parse("0:0,1:0") && !batch_run(NULL, say, out, sizeof(out)));
+	assert(flashed == 1 && strstr(out, "прошито 1 из 2") && strstr(out, "по просьбе"));
+	batch_stop(); /* вне работы ничего не значит */
+	assert(!batch_parse("0:0") && batch_run(NULL, say, out, sizeof(out)));
+
+	/* Самый длинный итог не выходит за буфер. */
+	assert(!batch_parse("0:0") && batch_run(NULL, say, out, 40) && strlen(out) < 40);
+
+	/* Журнал переживает перезагрузку, держит последние записи и не верит битому файлу. */
+	reset();
+	for (int i = 0; i < JRN_MAX + 5; i++) {
+		snprintf(s, sizeof(s), "f%d", i);
+		jrn_add(dev[0].ble.addr, 1, "RAK · 1", s, NULL);
+	}
+	jrn_load();
+	assert(jrn_count() == JRN_MAX && !strcmp(jrn_get(0)->file, "f54") && jrn_get(0)->when);
+	jrn_name(jrn_get(0), s, sizeof(s)); assert(!strcmp(s, "RAK · 1"));
+	alias = true; jrn_name(jrn_get(0), s, sizeof(s)); assert(!strcmp(s, "Балкон"));
+	jrn_age(jrn_get(0)->when, s, sizeof(s)); assert(!strcmp(s, "только что"));
+	jrn_age(jrn_get(0)->when - 7300, s, sizeof(s)); assert(!strcmp(s, "2 ч назад"));
+	jrn_age(0, s, sizeof(s)); assert(!strcmp(s, "без даты"));
+	assert(truncate(JRN_PATH, 700) == 0); jrn_load(); assert(jrn_count() == 2);
+	FILE *f = fopen(JRN_PATH, "wb"); fputs("мусор вместо журнала", f); fclose(f);
+	jrn_load(); assert(jrn_count() == 0);
+	unlink(JRN_PATH);
+	puts("очередь и журнал: все проверки прошли");
+	return 0;
+}

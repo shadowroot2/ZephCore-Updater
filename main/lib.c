@@ -13,6 +13,7 @@
 #include "esp_littlefs.h"
 #include "esp_log.h"
 #include "fw_store.h"
+#include "jrn.h"
 #include "led.h"
 #include "nodes.h"
 #include "release.h"
@@ -21,7 +22,7 @@
 #define TMP  ROOT "/.tmp"
 #define STARS ROOT "/.stars" /* имена отмеченных файлов, по одному в строке */
 #define MAX_FILES 64
-#define RESERVE   (32 * 1024) /* служебное место LittleFS */
+#define RESERVE   (64 * 1024) /* служебное место LittleFS и журнал */
 
 static const char *TAG = "lib";
 static lib_file_t *s_files;
@@ -129,6 +130,7 @@ void lib_init(void)
 		return;
 	}
 	unlink(TMP);
+	jrn_load();
 	refresh();
 	ESP_LOGI(TAG, "прошивок: %d, свободно %u КБ", s_n, (unsigned)(s_free / 1024));
 }

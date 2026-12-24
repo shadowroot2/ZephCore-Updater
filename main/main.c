@@ -4,9 +4,11 @@
 #include <string.h>
 
 #include "ai.h"
+#include "batch.h"
 #include "ble.h"
 #include "cfg.h"
 #include "fw_store.h"
+#include "jrn.h"
 #include "led.h"
 #include "lib.h"
 #include "net.h"
@@ -19,6 +21,7 @@
 #include "esp_app_desc.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_netif_sntp.h"
 #include "driver/gpio.h"
 #include "esp_ota_ops.h"
 #include "esp_random.h"
@@ -42,6 +45,7 @@ static bool s_pending; /* свежая версия, ещё не признан�
 static int s_sel = -1; /* узел, для которого сейчас выбирают прошивку */
 static uint32_t s_scan; /* поиск, который видел пользователь бота */
 static int s_progress_msg;
+static int s_cb_msg; /* сообщение, в котором нажали кнопку */
 static int64_t s_progress_at;
 
 /* ---------- Кнопки ---------- */
@@ -105,11 +109,27 @@ static void set_alias(const char *arg)
 	tg_send(node_set_alias(i - 1, end) ? "Подписал" : "Не сохранилось", NULL);
 }
 
+/* Что стояло на узле по журналу: "\n     📒 файл, 3 ч назад". Пусто, если его не прошивали. */
+static void last_line(const target_t *t, char *out, size_t len)
+{
+	uint8_t mac[6];
+	char age[40];
+
+	node_mac(t, mac);
+	const jrn_t *j = jrn_last(mac);
+
+	out[0] = 0;
+	if (j) {
+		jrn_age(j->when, age, sizeof(age));
+		snprintf(out, len, "\n     %s %s, %s", j->ok ? "📒" : "📒❌", j->file, age);
+	}
+}
+
 /* ---------- Поиск ---------- */
 
 static void do_scan(void)
 {
-	static char text[3072];
+	static char text[4096];
 	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
 	int ready = nodes_scan();
 	cJSON *kb = NULL;
@@ -119,9 +139,9 @@ static void do_scan(void)
 
 	int n = snprintf(text, sizeof(text), "📡 Узлы рядом\n");
 
-	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 400; i++) {
+	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 600; i++) {
 		const target_t *t = node_get(i);
-		char name[64], info[128], btn[96];
+		char name[64], info[128], btn[96], last[192] = "";
 
 		node_describe(t, name, sizeof(name), info, sizeof(info));
 		if (i == 0 && ready) {
@@ -132,14 +152,18 @@ static void do_scan(void)
 		if (i < ready) {
 			snprintf(btn, sizeof(btn), "%d. %s", i + 1, name);
 			kb = row(kb, btn, 'p', i);
+			last_line(t, last, sizeof(last));
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s\n", i + 1, node_dot(t),
-			      name, info[0] ? "\n     " : "", info);
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, node_dot(t),
+			      name, info[0] ? "\n     " : "", info, last);
 	}
 	snprintf(text + n, sizeof(text) - n, "\n%s",
 		 !nodes_count() ? "🤷 Никого не нашёл. Отправь узлу start ota и ищи снова."
 		 : !ready ? "Чтобы прошить узел, отправь ему start ota и ищи снова."
 			  : "Какой узел обновить?");
+	if (ready > 1) {
+		kb = row(kb, "📋 Прошить несколько…", 'Q', 0);
+	}
 	kb = row(kb, "🔄 Искать снова", 's', 0);
 	show(msg, text, kb);
 }
@@ -287,20 +311,21 @@ static void do_release(int i)
 
 static void on_progress(int pct)
 {
-	char text[64];
+	char text[256];
 
 	if (!s_progress_msg) {
 		return;
 	}
 	if (pct == NODE_CHECK) {
-		tg_edit(s_progress_msg, "⏳ Готово, проверяю, запустился ли узел…", NULL);
+		snprintf(text, sizeof(text), "%s⏳ Готово, проверяю, запустился ли узел…", node_prefix());
+		tg_edit(s_progress_msg, text, NULL);
 		return;
 	}
 	/* Правка сообщения останавливает заливку на секунду: не чаще раза в 10 с. */
 	if (esp_timer_get_time() - s_progress_at < 10 * 1000000LL) {
 		return;
 	}
-	snprintf(text, sizeof(text), "⏳ Заливаю… %d %%", pct);
+	snprintf(text, sizeof(text), "%s⏳ Заливаю… %d %%", node_prefix(), pct);
 	if (!tg_edit(s_progress_msg, text, NULL)) {
 		s_progress_msg = 0; /* связь пропала: ожидание тормозило бы заливку, дальше молча */
 	}
@@ -345,6 +370,197 @@ static void do_leave(int i)
 	s_progress_msg = tg_send("↩️ Подключаюсь к узлу…", NULL);
 	node_leave(i, on_progress, text, sizeof(text));
 	send_result(text);
+}
+
+/* ---------- Очередь ---------- */
+
+static bool s_q_on[MAX_DEV];
+static int s_q_src[MAX_DEV];
+
+static void show_queue(int msg)
+{
+	static char text[4096];
+	char name[64], info[128], label[128];
+	cJSON *kb = NULL;
+	int on = 0, n = snprintf(text, sizeof(text), "📋 Прошить несколько узлов\nЗалью по одному. "
+				 "При первой ошибке остановлюсь, остальные не трону.\n");
+
+	for (int i = 0; i < nodes_count() && node_ready(node_get(i)) && n < (int)sizeof(text) - 600; i++) {
+		const int src = s_q_src[i];
+
+		node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+		n += snprintf(text + n, sizeof(text) - n, "\n%s %d. %s · %s\n     %s%s%s\n",
+			      s_q_on[i] ? "☑️" : "▫️", i + 1, name, info,
+			      src == BATCH_NONE ? "🤷 подходящей прошивки нет"
+			      : src == BATCH_ASK ? "❓ подходит несколько прошивок, выбери"
+			      : src >= BATCH_REL ? "📥 " : "💾 ",
+			      src < 0 ? "" : batch_src_name(src),
+			      src >= 0 && batch_has(i, src) ? " (уже стоит)" : "");
+		if (src >= 0) {
+			snprintf(label, sizeof(label), "%s %d. %s", s_q_on[i] ? "☑️" : "▫️", i + 1, name);
+			kb = row(kb, label, 'q', i);
+		}
+		if (src != BATCH_NONE) {
+			snprintf(label, sizeof(label), "📦 Файл для %d. %s", i + 1, name);
+			kb = row(kb, label, 'h', i);
+		}
+		on += s_q_on[i];
+	}
+	snprintf(text + n, sizeof(text) - n, "\n⚠️ Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.");
+	if (on) {
+		snprintf(label, sizeof(label), "🚀 Прошить отмеченные: %d", on);
+		kb = row(kb, label, 'Y', 0);
+	}
+	show(msg, text, row(kb, "Отмена", 'n', 0));
+}
+
+static void do_queue(void)
+{
+	int msg = 0;
+
+	if (!release_count() && !net_local()) { /* без релиза выбор только из памяти */
+		msg = tg_send("🔍 Смотрю последний релиз…", NULL);
+		release_fetch();
+	}
+	core_touch();
+	s_sel = -1;
+	for (int i = 0; i < MAX_DEV; i++) {
+		const bool ready = i < nodes_count() && node_ready(node_get(i));
+
+		s_q_src[i] = ready ? batch_default(i) : BATCH_NONE;
+		s_q_on[i] = s_q_src[i] >= 0 && !batch_has(i, s_q_src[i]);
+	}
+	show_queue(msg);
+}
+
+/* Файлы на выбор для узла очереди. */
+static void show_queue_files(int i)
+{
+	char name[64], info[128], text[384], label[128], l[96];
+	cJSON *kb = NULL;
+
+	node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+	for (int k = 0; k < lib_count(); k++) {
+		if (batch_src_ok(i, k)) {
+			snprintf(label, sizeof(label), "💾 %s", lib_get(k)->name);
+			kb = row(kb, label, 'J', i * 1000 + k);
+		}
+	}
+	for (int k = 0; k < release_count(); k++) {
+		if (batch_src_ok(i, BATCH_REL + k)) {
+			fw_name_label(release_file(k)->name, l, sizeof(l));
+			snprintf(label, sizeof(label), "📥 %s", l);
+			kb = row(kb, label, 'J', i * 1000 + BATCH_REL + k);
+		}
+	}
+	snprintf(text, sizeof(text), "Какую прошивку залить в %s (%s)?\n💾 из памяти, 📥 из релиза", name, info);
+	show(s_cb_msg, text, row(kb, "⬅️ Назад", 'j', 0));
+}
+
+static void on_batch(const char *text)
+{
+	if (!s_progress_msg || !tg_edit(s_progress_msg, text, NULL)) {
+		s_progress_msg = tg_send(text, NULL);
+	}
+	s_progress_at = esp_timer_get_time();
+}
+
+static void run_queue(void)
+{
+	static char text[1536];
+	const char *err = NULL;
+
+	batch_clear();
+	for (int i = 0; !err && i < nodes_count(); i++) {
+		err = s_q_on[i] ? batch_add(i, s_q_src[i]) : NULL;
+	}
+	if (err || !batch_count()) {
+		tg_send(err ? err : "Отметь хотя бы один узел", NULL);
+		return;
+	}
+	core_touch(); /* второе нажатие той же кнопки не сработает */
+	s_progress_msg = 0;
+	batch_run(on_progress, on_batch, text, sizeof(text));
+	core_touch();
+	send_result(text);
+}
+
+/* Кнопки очереди. false - кнопка не отсюда. */
+static bool on_queue_button(char act, int i)
+{
+	const int node = act == 'J' ? i / 1000 : i;
+
+	if (!strchr("QqhJjY", act)) {
+		return false;
+	}
+	if (act == 'Q') {
+		do_queue();
+	} else if (act == 'j') {
+		show_queue(s_cb_msg);
+	} else if (act == 'Y') {
+		run_queue();
+	} else if (i >= 0 && node < nodes_count() && node_ready(node_get(node))) {
+		if (act == 'h') {
+			show_queue_files(node);
+			return true;
+		}
+		if (act == 'q') {
+			s_q_on[node] = !s_q_on[node] && s_q_src[node] >= 0;
+		} else if (batch_src_ok(node, i % 1000)) {
+			s_q_src[node] = i % 1000;
+			s_q_on[node] = true;
+		}
+		show_queue(s_cb_msg);
+	}
+	return true;
+}
+
+/* ---------- Журнал ---------- */
+
+static void do_log(void)
+{
+	static char text[4096];
+	char name[96], age[40];
+	int n = snprintf(text, sizeof(text), "📒 Журнал прошивок\n"), old = 0;
+	cJSON *kb = NULL;
+
+	if (!jrn_count()) {
+		tg_send("📒 Журнал пуст\n\nЗдесь появятся узлы, которые я прошью: когда, какой файл и чем "
+			"кончилось.", NULL);
+		return;
+	}
+	/* Предел Telegram - 4096 знаков. Байтов не меньше, чем знаков: считаем по ним. */
+	n += snprintf(text + n, sizeof(text) - n, "\n📡 Что стоит на узлах\n");
+	for (int i = 0; i < jrn_count() && n < 1900; i++) {
+		const jrn_t *j = jrn_get(i);
+
+		if (!jrn_is_last(i)) {
+			continue;
+		}
+		const bool other = jrn_other_build(j) != NULL;
+
+		jrn_name(j, name, sizeof(name));
+		n += snprintf(text + n, sizeof(text) - n, "%s %s\n     %s\n", !j->ok ? "❌" : other ? "🆕" : "✅",
+			      name, j->ok ? j->file : "последняя прошивка не удалась");
+		old += other;
+	}
+	if (old) {
+		n += snprintf(text + n, sizeof(text) - n, "🆕 в последнем релизе другая сборка\n");
+	}
+	n += snprintf(text + n, sizeof(text) - n, "\n🕘 Последние прошивки\n");
+	for (int i = 0; i < jrn_count() && i < 10 && n < 3500; i++) {
+		const jrn_t *j = jrn_get(i);
+
+		jrn_name(j, name, sizeof(name));
+		jrn_age(j->when, age, sizeof(age));
+		n += snprintf(text + n, sizeof(text) - n, "%s %s, %s\n     %s%s%s\n", j->ok ? "✅" : "❌", name, age,
+			      j->file, j->err[0] ? "\n     " : "", j->err);
+	}
+	snprintf(text + n, sizeof(text) - n, "\nЗнаю только о том, что прошивал сам.");
+	if (old && !net_local()) {
+		kb = row(NULL, "📥 Сохранить весь релиз", 'A', 0);
+	}
+	tg_send(text, kb);
 }
 
 static void do_self_update(void)
@@ -737,6 +953,8 @@ static void on_text(const char *t)
 		do_scan();
 	} else if (strcmp(t, "/files") == 0) {
 		do_files();
+	} else if (strcmp(t, "/log") == 0) {
+		do_log();
 	} else if (strcmp(t, "/update") == 0) {
 		do_check();
 	} else if (strcmp(t, "/setup") == 0) {
@@ -767,6 +985,7 @@ static void on_text(const char *t)
 			 "      /name 2 Репитер балкон\n\n"
 			 "🔧 Сменить WiFi, бота или пароль: /setup\n"
 			 "💾 Прошивки в памяти: /files\n"
+			 "📒 Журнал прошивок: /log\n"
 			 "⬆️ Обновить сам обновлятор: /update\n\n"
 			 "🧠 %s\n\n"
 			 "⚠️ Узлам на nRF52 нужен загрузчик OTAFIX. Со штатным обновление "
@@ -790,12 +1009,13 @@ static void on_callback(cJSON *cb)
 {
 	const char *data = cJSON_GetStringValue(cJSON_GetObjectItem(cb, "data"));
 	const char *id = cJSON_GetStringValue(cJSON_GetObjectItem(cb, "id"));
+	cJSON *mid = cJSON_GetObjectItem(cJSON_GetObjectItem(cb, "message"), "message_id");
 	unsigned long nonce = 0;
 	char act = 0;
 	int i = -1;
 
 	bool ok = data && sscanf(data, "%c:%lx:%d", &act, &nonce, &i) == 3 &&
-		  (act == 's' || act == 'g' || nonce == core_gen());
+		  (nonce == core_gen() || (act && strchr("sgARFH", act))); /* эти без номеров, действуют всегда */
 
 	if (id) {
 		cJSON *b = cJSON_CreateObject(), *root;
@@ -810,12 +1030,15 @@ static void on_callback(cJSON *cb)
 	if (!ok) {
 		return;
 	}
+	s_cb_msg = cJSON_IsNumber(mid) ? mid->valueint : 0;
 	if (act == 's') {
 		do_scan();
 	} else if (act == 'd') {
 		do_release_file(i);
-	} else if (on_lib_button(act, i)) {
+	} else if (on_queue_button(act, i) || on_lib_button(act, i)) {
 		return;
+	} else if (act == 'H') {
+		do_log();
 	} else if (act == 'g') {
 		do_self_release();
 	} else if (act == 'w') {
@@ -943,6 +1166,7 @@ static void set_commands(void)
 		{ "scan", "🔍 Поиск устройств и обновление" },
 		{ "name", "🏷 Подписать узел: /name 2 Репитер балкон" },
 		{ "files", "💾 Прошивки в памяти" },
+		{ "log", "📒 Журнал: что и когда прошито" },
 		{ "ai", "🧠 ИИ-помощник: включить или выключить" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
@@ -994,6 +1218,43 @@ static void auto_check(void)
 		if (!tg_send(text, row(NULL, "⬆️ Обновить", 'g', 0))) {
 			told[0] = 0; /* не дошло - предложим снова через час */
 			next = esp_timer_get_time() + 3600 * 1000000LL;
+		}
+	}
+	op_end();
+}
+
+/* Раз в сутки спрашиваем GitHub о релизе ZephCore и сообщаем о новом. */
+static void auto_release(void)
+{
+	static int64_t next;
+	static char text[1800];
+	char name[96];
+	bool fresh;
+
+	if (esp_timer_get_time() < next || s_pending || net_local() || !op_try(OP_SYS, 0)) {
+		return;
+	}
+	const char *err = release_watch(&fresh);
+
+	next = esp_timer_get_time() + (err ? 1 : 24) * 3600 * 1000000LL;
+	if (!err && fresh && cfg()->tg) {
+		int n = snprintf(text, sizeof(text), "🆕 Вышел новый релиз ZephCore\n%s\n", release_title()), old = 0;
+
+		for (int i = 0; i < jrn_count() && n < 1200; i++) {
+			if (jrn_is_last(i) && jrn_other_build(jrn_get(i))) {
+				jrn_name(jrn_get(i), name, sizeof(name));
+				n += snprintf(text + n, sizeof(text) - n, "%s• %s\n",
+					      old++ ? "" : "\nПо журналу на них стоит другая сборка:\n", name);
+			}
+		}
+		if (lib_ok()) {
+			snprintf(text + n, sizeof(text) - n, "\nСохранить прошивки в память?");
+		}
+		if (tg_send(text, lib_ok() ? row(row(NULL, "📥 Сохранить весь релиз", 'A', 0),
+						 "📥 Выбрать из релиза", 'R', 0) : NULL)) {
+			release_told();
+		} else {
+			next = esp_timer_get_time() + 3600 * 1000000LL; /* не дошло - повторим */
 		}
 	}
 	op_end();
@@ -1075,6 +1336,7 @@ static void watch_task(void *arg)
 				mark_valid();
 			}
 			auto_check();
+			auto_release();
 			continue;
 		}
 		if (up) {
@@ -1203,6 +1465,7 @@ static void bot_task(void *arg)
 			cJSON_Delete(u);
 		}
 		auto_check();
+		auto_release();
 		last_ok = esp_timer_get_time();
 	}
 }
@@ -1243,6 +1506,11 @@ void app_main(void)
 	xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
 
 	ESP_ERROR_CHECK(net_init());
+	/* Время нужно только журналу: не ответит - записи останутся без даты. */
+	esp_sntp_config_t sntp = ESP_NETIF_SNTP_DEFAULT_CONFIG("pool.ntp.org");
+
+	sntp.wait_for_sync = false;
+	esp_netif_sntp_init(&sntp);
 	ble_init();
 	if (cfg()->web) {
 		web_start();

@@ -285,6 +285,33 @@ bool fw_name_supported(const char *name)
 	       (ends_with(name, "-update.bin") && !strstr(name, "-companion"));
 }
 
+/* Длина имени без номера сборки: "rak4631-repeater" из "rak4631-repeater-OTA-1.zip". */
+static size_t line_len(const char *name)
+{
+	const char *ota = strstr(name, "-OTA-");
+
+	if (ota) {
+		return ota - name;
+	}
+	if (!ends_with(name, "-update.bin")) {
+		return 0;
+	}
+	size_t n = strlen(name) - strlen("-update.bin");
+
+	while (n && name[n - 1] != '-') {
+		n--;
+	}
+	return n ? n - 1 : 0;
+}
+
+bool fw_same_line(const char *a, const char *b)
+{
+	const size_t n = line_len(a);
+
+	return n && n == line_len(b) && strncmp(a, b, n) == 0 &&
+	       ends_with(a, ".zip") == ends_with(b, ".zip");
+}
+
 void fw_name_label(const char *name, char *out, size_t len)
 {
 	static const struct { const char *key, *text; } ROLES[] = {

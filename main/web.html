@@ -20,6 +20,8 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-of
 .node{text-align:left;color:var(--fg);border-color:var(--line)}.node[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .node small{display:block;font-weight:400;padding-left:1.7em}
 .file{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file small{display:block}.file button{width:auto;margin:0;flex:none}
+.q{border-top:1px solid var(--line);padding:10px 0}.q label{display:flex;gap:10px;align-items:center;font-weight:600}.q input{width:22px;height:22px;margin:0;flex:none}.q small{display:block}
+select{width:100%;padding:10px;margin-top:8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 .idle{padding:6px 0;margin:0}.idle small{display:block;padding-left:1.7em}
 progress{width:100%;height:12px;accent-color:var(--acc)}
 #err{color:var(--err);font-weight:600}
@@ -29,20 +31,20 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 <form id="login" hidden><section><h2>Вход</h2>
 <input id="pass" type="password" autocomplete="current-password" aria-label="Пароль" placeholder="Пароль" required>
 <button class="go">Войти</button></section></form>
-<section id="work" aria-live="polite" hidden><h2 id="who"></h2><p id="wtext"></p><progress id="bar" max="100"></progress></section>
+<section id="work" aria-live="polite" hidden><h2 id="who"></h2><p id="wtext"></p><progress id="bar" max="100"></progress><button id="stop" class="dim" hidden>⏹ Остановить после этого узла</button></section>
 <div id="app"></div>
 <input id="file" type="file" accept=".zip,.bin" hidden>
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='';
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,q={},log=null,logRev=null,logOpen=false;
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
 async function act(a,i,text){
   if(sending)return;
   const gen=S.gen;sending=true;err('');draw();
-  try{const d=await post('/api/do',{act:a,i,text,gen});if(d.err)err(d.err);else if(a==='setup'||a==='wipe')gone='Обновлятор перешёл в настройку. Подключись к открытой сети ZephCore-Updater-Config, страница откроется сама. Если нет, набери http://192.168.4.1'}
+  try{const d=await post('/api/do',{act:a,i,text,gen,now:Math.floor(Date.now()/1000)});if(d.err)err(d.err);else if(a==='setup'||a==='wipe')gone='Обновлятор перешёл в настройку. Подключись к открытой сети ZephCore-Updater-Config, страница откроется сама. Если нет, набери http://192.168.4.1'}
   catch(e){err('Связь прервалась')}
   sending=false;drawn='';await load()}
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
@@ -64,6 +66,7 @@ function mb(n){return n<1e6?Math.round(n/1024)+' КБ':(n/1048576).toFixed(1).re
 function library(a){
   if(!S.libOk)return;
   const c=card('💾 Прошивки в памяти');c.append(el('p','mut',S.libSum));
+  if(S.rel){const k=S.relAll.filter(f=>f.have).length;c.append(el('p','mut','Последний релиз: '+S.rel+'\n'+(k<S.relAll.length?'🆕 В памяти файлов из него: '+k+' из '+S.relAll.length:'✅ Весь в памяти')))}
   if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.'));
   S.lib.forEach((f,i)=>{
     const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)));
@@ -77,6 +80,50 @@ function library(a){
       c.append(el('h3','',S.rel));
       S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label,()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
   c.append(el('button','','📎 Загрузить свой файл',()=>pick(true)));a.append(c)}
+function when(t){return t?new Date(t*1000).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'без даты'}
+/* Файлы для узла: из памяти и те из релиза, которых в памяти нет. Номера меняются, поэтому помним имя. */
+function choices(x){
+  const c=x.lib.map(k=>({src:k,file:S.lib[k].file,label:'💾 '+S.lib[k].file}));
+  if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label})});
+  return c}
+function queue(a,n){
+  const c=card('📋 Прошить несколько узлов'),go=el('button','go');
+  c.append(el('p','mut','Залью по одному. При первой ошибке остановлюсь, остальные не трону. Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.'));
+  if(!S.local&&!S.rel)c.append(el('button','','📥 Добавить файлы релиза',()=>act('release')));
+  const picked=()=>n.map((x,i)=>({x,i,f:x.ready&&q[i]&&q[i].on?choices(x).find(f=>f.file===q[i].file):null})).filter(p=>p.f);
+  const count=()=>{const k=picked().length;go.textContent='🚀 Прошить отмеченные: '+k;go.disabled=!k};
+  n.forEach((x,i)=>{
+    if(!x.ready)return;
+    const list=choices(x);
+    if(!q[i]||!q[i].touched)q[i]={file:x.plan,on:!!x.plan&&!x.has};
+    if(!list.some(f=>f.file===q[i].file)){q[i].file='';q[i].on=false}
+    const d=el('div','q'),l=el('label'),b=el('input');b.type='checkbox';b.checked=q[i].on;b.disabled=!q[i].file;
+    b.onchange=()=>{q[i].on=b.checked;q[i].touched=true;count()};
+    l.append(b,el('span','',x.dot+' '+x.name));d.append(l,el('small','',x.info));
+    if(list.length){
+      const s=el('select');s.setAttribute('aria-label','Прошивка для '+x.name);
+      if(!q[i].file)s.append(new Option('❓ Выбери прошивку',''));
+      list.forEach(f=>s.append(new Option(f.label+(x.lastOk&&x.last===f.file?' (уже стоит)':''),f.file)));
+      s.value=q[i].file;
+      s.onchange=()=>{q[i]={file:s.value,on:!!s.value,touched:true};b.checked=q[i].on;b.disabled=!s.value;count()};
+      d.append(s)
+    }else d.append(el('small','','🤷 Подходящей прошивки нет'));
+    c.append(d)});
+  go.onclick=()=>{const p=picked();if(confirm('Прошить по очереди?\n\n'+p.map(o=>o.x.name+': '+o.f.file).join('\n')))act('batch',0,p.map(o=>o.i+':'+o.f.src).join(','))};
+  count();c.append(go,el('button','dim','Отмена',()=>{many=false;draw()}));a.append(c)}
+async function loadLog(){
+  try{const d=await(await fetch('/api/log')).json();if(d.err)return err(d.err);log=d.log;logRev=S.logRev;draw()}catch(e){err('Связь прервалась')}}
+function journal(a){
+  if(!S.log)return;
+  const c=card('📒 Журнал прошивок');
+  c.append(el('button','dim',logOpen?'Скрыть':'Показать записи: '+S.log,()=>{logOpen=!logOpen;if(logOpen&&logRev!==S.logRev)loadLog();draw()}));
+  if(logOpen&&log){
+    log.forEach(e=>{const d=el('div','file'),t=el('span','',(e.ok?'✅ ':'❌ ')+e.node);
+      t.append(el('small','',e.file),el('small','mut',when(e.at)+(e.err?' · '+e.err:'')));
+      if(e.other)t.append(el('small','','🆕 в последнем релизе другая сборка'));d.append(t);c.append(d)});
+    c.append(el('p','mut','Здесь только то, что прошивал сам обновлятор.'))}
+  a.append(c)}
+$('stop').onclick=async()=>{$('stop').disabled=true;$('stop').textContent='Остановлюсь после этого узла';try{await post('/api/stop',{})}catch(e){$('stop').disabled=false;err('Связь прервалась')}};
 function card(title){const s=el('section');if(title)s.append(el('h2','',title));return s}
 function draw(){
   if(!S)return;
@@ -86,7 +133,9 @@ function draw(){
   $('who').textContent=up==null&&S.who==='tg'?'Работа из Telegram':up==null&&S.who==='btn'?'Автопрошивка по кнопке':'Идёт работа';
   $('wtext').textContent=up!=null?'⬆️ Загружаю файл… '+up+' %':S.text+(S.pct>=0?' '+S.pct+' %':'');
   const p=up!=null?up:S.pct;if(p>=0)$('bar').value=p;else $('bar').removeAttribute('value');
-  const key=JSON.stringify([S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
+  if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
+  $('stop').hidden=!(S.busy&&S.batch);
+  const key=JSON.stringify([many,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
   if(!busy&&S.res&&S.resId!==seen){
@@ -104,13 +153,17 @@ function draw(){
   n.forEach((x,i)=>{
     if(i===0&&x.ready)s.append(el('h3','','🚀 Ждут прошивку'));
     if(!x.ready&&(i===0||n[i-1].ready))s.append(el('h3','','💤 В обычном режиме'));
-    const e=x.ready?el('button','node',x.dot+' '+x.name,()=>{sel=sel===i?-1:i;err('');draw()}):el('p','idle',x.dot+' '+x.name);
+    const e=x.ready?el('button','node',x.dot+' '+x.name,()=>{many=false;sel=sel===i?-1:i;err('');draw()}):el('p','idle',x.dot+' '+x.name);
     if(x.ready)e.setAttribute('aria-pressed',sel===i);
-    if(x.info)e.append(el('small','',x.info));s.append(e)});
+    if(x.info)e.append(el('small','',x.info));
+    if(x.last)e.append(el('small','','📒 '+(x.lastOk?'':'не удалось: ')+x.last+', '+when(x.lastAt)));s.append(e)});
   if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Поиск устройств».'));
   else if(!n[0].ready)s.append(el('p','mut','Чтобы прошить узел, отправь ему start ota и ищи снова.'));
+  const wait=n.filter(x=>x.ready).length;if(wait<2)many=false;
+  if(wait>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;sel=-1;q={};draw()}));
   s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Поиск устройств',()=>act('scan')));a.append(s);
-  const x=n[sel];
+  if(many)queue(a,n);
+  const x=many?null:n[sel];
   if(x){
     const c=card('Прошивка для '+x.name);
     if(S.fw&&!S.self){
@@ -131,7 +184,7 @@ function draw(){
     c.append(el('button','dim','🏷 Подписать узел',()=>{const t=prompt('Имя узла',x.name);if(t&&t.trim())act('alias',sel,t.trim())}));
     if(!x.wifi)c.append(el('button','dim','↩️ Вернуть без прошивки',()=>{if(confirm('Вывести узел из OTA на старую прошивку?'))act('leave',sel)}));
     a.append(c)}
-  library(a);
+  library(a);journal(a);
   const u=card('⚙️ Обновлятор');
   u.append(el('p','mut','Прошивка этой платы, версия '+S.ver+(S.upd?'\n🆕 Вышла версия '+S.upd:S.checked?', последняя':'')));
   if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
@@ -152,8 +205,8 @@ async function load(){
     if(d.resId<seen)seen=0;
     /* пока идёт работа, списков в ответе нет: держим прежние */
     S=d.busy&&S?Object.assign({},S,d):d;
-    if(d.scan!=null&&d.scan!==scan){scan=d.scan;sel=-1}
-    draw()
+    if(d.scan!=null&&d.scan!==scan){scan=d.scan;sel=-1;many=false;q={}}
+    draw();if(logOpen&&!d.busy&&S.logRev!==logRev)loadLog()
   }catch(e){if(++lost===2)err(gone||(S&&S.local?'Связь пропала. Если обновлятор нашёл роутер, верни телефон в домашний WiFi и открой http://zephcore-updater.local':'Нет связи с обновлятором, жду…'))}}
 let going=false;
 async function loop(){

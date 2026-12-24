@@ -10,6 +10,8 @@
 #include "esp_heap_caps.h"
 #include "esp_http_client.h"
 #include "esp_log.h"
+#include "nodes.h"
+#include "nvs.h"
 
 #define API_URL  "https://api.github.com/repos/shadowroot2/ZephCore/releases/latest"
 #define SELF_URL "https://api.github.com/repos/shadowroot2/ZephCore-Updater/releases/latest"
@@ -19,7 +21,7 @@
 static const char *TAG = "release";
 static rel_file_t *s_files;
 static int s_n;
-static char s_title[96];
+static char s_title[96], s_tag[64];
 
 int release_count(void) { return s_n; }
 const rel_file_t *release_file(int i) { return &s_files[i]; }
@@ -90,34 +92,102 @@ static const char *get_release(const char *url, cJSON **out)
 	return err;
 }
 
+/* Заменить список файлами из ответа GitHub. */
+static const char *take(cJSON *j)
+{
+	const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
+	const char *tag = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tag_name"));
+	cJSON *assets = cJSON_GetObjectItem(j, "assets");
+
+	s_n = 0;
+	snprintf(s_tag, sizeof(s_tag), "%s", tag ? tag : "");
+	snprintf(s_title, sizeof(s_title), "%s", t && t[0] ? t : tag ? tag : "Последний релиз");
+	utf8_clean(s_title);
+	collect(assets, true); /* репитеры первыми */
+	collect(assets, false);
+	return s_n ? NULL : "В релизе нет подходящих прошивок";
+}
+
+static bool alloc(void)
+{
+	if (!s_files) {
+		s_files = heap_caps_calloc(MAX_FILES, sizeof(*s_files), MALLOC_CAP_SPIRAM);
+	}
+	return s_files != NULL;
+}
+
 const char *release_fetch(void)
 {
 	cJSON *j;
 
 	s_n = 0;
-	if (!s_files) {
-		s_files = heap_caps_calloc(MAX_FILES, sizeof(*s_files), MALLOC_CAP_SPIRAM);
-	}
-	if (!s_files) {
+	if (!alloc()) {
 		return "Не хватило памяти";
 	}
 	const char *err = get_release(API_URL, &j);
 
 	if (!err) {
-		const char *t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "name"));
-		cJSON *assets = cJSON_GetObjectItem(j, "assets");
-
-		if (!t || !t[0]) {
-			t = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tag_name"));
-		}
-		snprintf(s_title, sizeof(s_title), "%s", t ? t : "Последний релиз");
-		collect(assets, true); /* репитеры первыми */
-		collect(assets, false);
-		err = s_n ? NULL : "В релизе нет подходящих прошивок";
+		err = take(j);
 	}
 	cJSON_Delete(j);
 	ESP_LOGI(TAG, "%s: файлов %d%s%s", s_title, s_n, err ? ", " : "", err ? err : "");
 	return err;
+}
+
+/* Метка релиза, о котором уже сказали, переживает перезагрузку. */
+static bool told_get(char *out, size_t len)
+{
+	nvs_handle_t h;
+	bool ok = false;
+
+	if (nvs_open("release", NVS_READONLY, &h) == ESP_OK) {
+		ok = nvs_get_str(h, "told", out, &len) == ESP_OK;
+		nvs_close(h);
+	}
+	return ok;
+}
+
+void release_told(void)
+{
+	nvs_handle_t h;
+
+	if (nvs_open("release", NVS_READWRITE, &h) == ESP_OK) {
+		nvs_set_str(h, "told", s_tag);
+		nvs_commit(h);
+		nvs_close(h);
+	}
+}
+
+const char *release_watch(bool *fresh)
+{
+	char told[sizeof(s_tag)];
+	cJSON *j;
+
+	*fresh = false;
+	if (!alloc()) {
+		return "Не хватило памяти";
+	}
+	const char *err = get_release(API_URL, &j);
+
+	if (!err) {
+		const char *tag = cJSON_GetStringValue(cJSON_GetObjectItem(j, "tag_name"));
+
+		if (!tag || !s_n || strcmp(tag, s_tag) != 0) {
+			err = take(j);
+			core_touch(); /* номера файлов сменились: старые кнопки выбрали бы не то */
+		}
+	}
+	cJSON_Delete(j);
+	if (err) {
+		return err;
+	}
+	if (!told_get(told, sizeof(told))) {
+		release_told(); /* первая проверка: релиз для этой платы не новость */
+	} else {
+		*fresh = strcmp(told, s_tag) != 0;
+	}
+	ESP_LOGI(TAG, "%s: %s", s_tag, *fresh ? "новый" : "уже известен");
+	return NULL;
 }
 
 static rel_file_t s_self;

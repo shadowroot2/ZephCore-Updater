@@ -4,7 +4,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/time.h>
+#include <time.h>
 
+#include "batch.h"
 #include "cJSON.h"
 #include "cfg.h"
 #include "esp_app_desc.h"
@@ -18,6 +21,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "fw_store.h"
+#include "jrn.h"
 #include "led.h"
 #include "lib.h"
 #include "mdns.h"
@@ -64,7 +68,7 @@ static int64_t s_edit_at;
 
 static void report(const char *text)
 {
-	char b[800];
+	static char b[1700]; /* задание одно, сообщение тоже */
 
 	/* Без связи не пробуем: ожидание ответа задержало бы заливку. */
 	if (!cfg()->tg || !tg_online()) {
@@ -80,14 +84,15 @@ static void report(const char *text)
 
 static void on_progress(int pct)
 {
-	char b[128];
+	char b[320];
 
 	if (!s_msg || !tg_online() ||
 	    (pct != NODE_CHECK && esp_timer_get_time() - s_edit_at < 10 * 1000000LL)) {
 		return;
 	}
 	snprintf(b, sizeof(b), pct == NODE_CHECK
-		 ? "%s\n⏳ Готово, проверяю, запустился ли узел…" : "%s\n⏳ Заливаю… %d %%", s_from, pct);
+		 ? "%s\n%s⏳ Готово, проверяю, запустился ли узел…" : "%s\n%s⏳ Заливаю… %d %%", s_from,
+		 node_prefix(), pct);
 	if (!tg_edit(s_msg, b, NULL)) {
 		s_msg = 0; /* связь пропала: дальше заливаем молча */
 	}
@@ -102,7 +107,7 @@ static void on_lib(const char *text)
 /* Итог после WiFi OTA: домашняя сеть и Telegram возвращаются не сразу. */
 static void report_result(void)
 {
-	op_status_t st;
+	static op_status_t st;
 
 	op_get_status(&st);
 	const bool shown = s_msg != 0;
@@ -120,7 +125,8 @@ static void report_result(void)
 
 static void job_task(void *arg)
 {
-	char out[768], name[64], info[128];
+	static char out[1536];
+	char name[64], info[128];
 	const fw_info_t *fw = fw_store_get();
 	bool restart = false, quiet = false;
 
@@ -176,6 +182,8 @@ static void job_task(void *arg)
 	} else if (strcmp(s_job.act, "auto") == 0) {
 		report("🔍 Автопрошивка: ищу узел…");
 		lib_auto(on_progress, on_lib, out, sizeof(out));
+	} else if (strcmp(s_job.act, "batch") == 0) {
+		batch_run(on_progress, on_lib, out, sizeof(out));
 	} else if (strcmp(s_job.act, "star") == 0) {
 		lib_star(s_job.i);
 		quiet = true;
@@ -391,6 +399,21 @@ static cJSON *node_json(int i)
 			cJSON_AddItemToArray(rel, f);
 		}
 	}
+	if (node_ready(t)) {
+		uint8_t mac[6];
+
+		node_mac(t, mac);
+		const jrn_t *l = jrn_last(mac);
+		const int src = batch_default(i);
+
+		if (l) {
+			cJSON_AddStringToObject(o, "last", l->file);
+			cJSON_AddBoolToObject(o, "lastOk", l->ok);
+			cJSON_AddNumberToObject(o, "lastAt", l->when);
+		}
+		cJSON_AddStringToObject(o, "plan", batch_src_name(src));
+		cJSON_AddBoolToObject(o, "has", src >= 0 && batch_has(i, src));
+	}
 	cJSON *lib = cJSON_AddArrayToObject(o, "lib");
 
 	for (int k = 0; node_ready(t) && k < lib_count(); k++) {
@@ -445,6 +468,7 @@ static esp_err_t state_get(httpd_req_t *r)
 	op_get_status(&st);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
 	cJSON_AddBoolToObject(j, "busy", !peek);
+	cJSON_AddBoolToObject(j, "batch", batch_running());
 	cJSON_AddBoolToObject(j, "local", net_local());
 	cJSON_AddBoolToObject(j, "home", cfg()->ssid[0] != 0);
 	cJSON_AddStringToObject(j, "who", WHO[st.who]);
@@ -463,6 +487,8 @@ static esp_err_t state_get(httpd_req_t *r)
 		cJSON_AddNumberToObject(j, "cap", fw_store_capacity());
 		cJSON_AddStringToObject(j, "upd", self_new());
 		cJSON_AddBoolToObject(j, "libOk", lib_ok());
+		cJSON_AddNumberToObject(j, "log", jrn_count());
+		cJSON_AddNumberToObject(j, "logRev", jrn_rev());
 		if (lib_ok()) {
 			lib_json(j);
 		}
@@ -483,6 +509,56 @@ static esp_err_t state_get(httpd_req_t *r)
 		op_unpeek();
 	}
 	return send_json(r, j);
+}
+
+static esp_err_t log_get(httpd_req_t *r)
+{
+	char name[96];
+
+	if (!authed(r)) {
+		return ESP_OK;
+	}
+	if (!op_peek()) {
+		return send_err(r, "Обновлятор занят, дождись конца работы");
+	}
+	cJSON *j = cJSON_CreateObject(), *list = cJSON_AddArrayToObject(j, "log");
+
+	for (int i = 0; i < jrn_count(); i++) {
+		const jrn_t *e = jrn_get(i);
+		cJSON *o = cJSON_CreateObject();
+
+		jrn_name(e, name, sizeof(name));
+		cJSON_AddStringToObject(o, "node", name);
+		cJSON_AddStringToObject(o, "file", e->file);
+		cJSON_AddStringToObject(o, "err", e->err);
+		cJSON_AddBoolToObject(o, "ok", e->ok);
+		cJSON_AddNumberToObject(o, "at", e->when);
+		cJSON_AddBoolToObject(o, "last", jrn_is_last(i));
+		cJSON_AddBoolToObject(o, "other", jrn_is_last(i) && jrn_other_build(e));
+		cJSON_AddItemToArray(list, o);
+	}
+	op_unpeek();
+	return send_json(r, j);
+}
+
+/* Остановить очередь после текущего узла. Замок занят заливкой, поэтому без него. */
+static esp_err_t stop_post(httpd_req_t *r)
+{
+	if (!authed(r)) {
+		return ESP_OK;
+	}
+	batch_stop();
+	return send_err(r, NULL);
+}
+
+/* В поле нет сервера времени: берём его у телефона, чтобы журнал был с датами. */
+static void take_time(cJSON *j)
+{
+	cJSON *n = cJSON_GetObjectItem(j, "now");
+
+	if (cJSON_IsNumber(n) && n->valuedouble > 1.7e9 && n->valuedouble < 4e9 && time(NULL) < 1700000000) {
+		settimeofday(&(struct timeval){ .tv_sec = (time_t)n->valuedouble }, NULL);
+	}
 }
 
 static const char *check_job(const char *act, int i, const char *text)
@@ -526,6 +602,9 @@ static const char *check_job(const char *act, int i, const char *text)
 		       : !text[0] || strlen(text) >= 48 ? "Имя от 1 до 47 байт, это до 23 русских букв"
 							: NULL;
 	}
+	if (strcmp(act, "batch") == 0) {
+		return batch_parse(text);
+	}
 	if (strcmp(act, "flash") == 0 || strcmp(act, "leave") == 0) {
 		return !node || !node_ready(node_get(i)) ? "Узел не ждёт прошивку" : NULL;
 	}
@@ -541,6 +620,7 @@ static esp_err_t do_post(httpd_req_t *r)
 	int idx = cJSON_IsNumber(i) ? i->valueint : -1;
 	const char *err, *act = str(j, "act"), *text = str(j, "text");
 
+	take_time(j);
 	if (!op_try(OP_WEB, 1500)) {
 		err = "Обновлятор занят, дождись конца работы";
 	} else {
@@ -642,6 +722,8 @@ void web_start(void)
 		{ .uri = "/", .method = HTTP_GET, .handler = page_get },
 		{ .uri = "/api/login", .method = HTTP_POST, .handler = login_post },
 		{ .uri = "/api/state", .method = HTTP_GET, .handler = state_get },
+		{ .uri = "/api/log", .method = HTTP_GET, .handler = log_get },
+		{ .uri = "/api/stop", .method = HTTP_POST, .handler = stop_post },
 		{ .uri = "/api/do", .method = HTTP_POST, .handler = do_post },
 		{ .uri = "/api/upload", .method = HTTP_POST, .handler = upload_post },
 	};

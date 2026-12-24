@@ -31,6 +31,8 @@ bool fw_self_version(const char *name, char *out, size_t len);
 bool fw_ver_newer(const char *a, const char *b);
 /* Умеем ли заливать файл с таким именем. */
 bool fw_name_supported(const char *name);
+/* Одна и та же прошивка разных сборок: плата, роль и вариант совпадают. */
+bool fw_same_line(const char *a, const char *b);
 /* Подпись для кнопки: "xiao_nrf52840-repeater-OTA-1.zip" -> "XIAO nRF52840 · репитер". */
 void fw_name_label(const char *name, char *out, size_t len);
 /* Название платы по BLE-имени загрузчика: "4631_DFU" -> "RAK4631"; NULL, если незнакомо. */

@@ -30,12 +30,12 @@ void op_unpeek(void);
 /* Что сейчас делается и чем кончилось прошлое дело: одно на всех, кто бы его ни начал. */
 typedef struct {
 	op_who_t who;
-	char text[160];   /* пусто - ничего заметного не происходит */
+	char text[256];   /* пусто - ничего заметного не происходит */
 	int pct;          /* -1 - без процентов */
 	op_who_t res_who;
 	bool res_ok;
 	uint32_t res_id;  /* растёт с каждым итогом */
-	char res[640];
+	char res[1536];
 } op_status_t;
 void op_status(int pct, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
 void op_result(bool ok, const char *text);
@@ -56,6 +56,9 @@ const char *node_dot(const target_t *t);
 /* name - подпись или имя из эфира, info - подробности, может быть пустой */
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen);
 bool node_set_alias(int i, const char *alias);
+/* MAC узла: по нему хранятся подписи и журнал. */
+void node_mac(const target_t *t, uint8_t out[6]);
+bool node_alias(const uint8_t mac[6], char *out, size_t len);
 /* Подходит ли узлу скачанный файл. */
 board_match_t node_match(const target_t *t);
 /* Подходит ли файл релиза с таким именем. */
@@ -64,6 +67,9 @@ bool node_fits_name(const target_t *t, const char *file);
 /* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск */
 #define NODE_CHECK (-1)
 typedef void (*node_progress_fn)(int pct);
+/* Строка перед ходом работы, когда узлов несколько. Пустая - убрать. */
+void node_set_prefix(const char *s);
+const char *node_prefix(void);
 /* Залить скачанный файл / вывести из OTA. out - итог для человека. */
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len);

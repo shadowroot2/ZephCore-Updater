@@ -10,6 +10,7 @@
 #include "freertos/semphr.h"
 #include "fw_store.h"
 #include "dl.h"
+#include "jrn.h"
 #include "led.h"
 #include "release.h"
 #include "nvs.h"
@@ -108,10 +109,10 @@ void core_touch(void)
 
 static const uint8_t *dev_mac(const target_t *t) { return t->wifi ? t->ap.bssid : t->ble.addr; }
 
-static void mac_key(const target_t *t, char out[16])
-{
-	const uint8_t *m = dev_mac(t);
+void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, dev_mac(t), 6); }
 
+static void mac_key(const uint8_t m[6], char out[16])
+{
 	snprintf(out, 16, "%02x%02x%02x%02x%02x%02x", m[0], m[1], m[2], m[3], m[4], m[5]);
 }
 
@@ -152,21 +153,27 @@ const char *node_dot(const target_t *t)
 	return signal_dot(t->wifi ? t->ap.rssi : t->ble.rssi);
 }
 
+bool node_alias(const uint8_t mac[6], char *out, size_t len)
+{
+	char key[16];
+	bool ok = false;
+	nvs_handle_t h;
+
+	mac_key(mac, key);
+	if (nvs_open("alias", NVS_READONLY, &h) == ESP_OK) {
+		ok = nvs_get_str(h, key, out, &len) == ESP_OK;
+		nvs_close(h);
+	}
+	return ok;
+}
+
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
 {
 	const uint8_t *m = dev_mac(t);
 	const char *model = t->wifi ? "ESP32-репитер" : t->ble.dfu ? fw_dfu_model(t->ble.name) : NULL;
 	const char *air = model ? model : t->ble.name[0] ? t->ble.name : "Без имени";
-	char key[16];
-	size_t alen = nlen;
-	bool alias = false;
-	nvs_handle_t h;
+	const bool alias = node_alias(m, name, nlen);
 
-	mac_key(t, key);
-	if (nvs_open("alias", NVS_READONLY, &h) == ESP_OK) {
-		alias = nvs_get_str(h, key, name, &alen) == ESP_OK;
-		nvs_close(h);
-	}
 	if (!alias) {
 		snprintf(name, nlen, "%s", air);
 	}
@@ -191,7 +198,7 @@ bool node_set_alias(int i, const char *alias)
 	if (err != ESP_OK) {
 		return false;
 	}
-	mac_key(&s_dev[i], key);
+	mac_key(dev_mac(&s_dev[i]), key);
 	err = nvs_set_str(h, key, alias);
 	if (err == ESP_OK) {
 		err = nvs_commit(h);
@@ -316,12 +323,33 @@ const char *core_self_release(void)
 /* ---------- Заливка ---------- */
 
 static node_progress_fn s_cb;
+static char s_prefix[128]; /* "📋 Узел 2 из 3: Балкон" с переводом строки */
+
+const char *node_prefix(void) { return s_prefix; }
+
+void node_set_prefix(const char *s)
+{
+	snprintf(s_prefix, sizeof(s_prefix), "%.120s%s", s, s[0] ? "\n" : "");
+	utf8_clean_text(s_prefix);
+}
+
+/* Записать в журнал. Модель и хвост MAC, а не подпись: её могут сменить. */
+static void journal(const target_t *t, const char *board, const char *err)
+{
+	const uint8_t *m = dev_mac(t);
+	const char *model = board[0] ? board : t->wifi ? "ESP32-репитер" : fw_dfu_model(t->ble.name);
+	char node[96];
+
+	snprintf(node, sizeof(node), "%.32s · %02X:%02X", model ? model : t->ble.name,
+		 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
+	jrn_add(m, s_st.who, node, fw_store_get()->name, err);
+}
 
 /* Проценты видят все: веб-страница через op_status, бот через s_cb. */
 static void on_progress(int pct)
 {
-	op_status(pct, pct == NODE_CHECK ? "⏳ Готово, проверяю, запустился ли узел…"
-					 : "⏳ Заливаю прошивку…");
+	op_status(pct, "%s%s", s_prefix, pct == NODE_CHECK ? "⏳ Готово, проверяю, запустился ли узел…"
+							   : "⏳ Заливаю прошивку…");
 	s_cb(pct);
 }
 
@@ -338,8 +366,8 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 		return false;
 	}
 	s_cb = cb;
-	op_status(-1, t.wifi ? "⏳ Ушёл на точку узла, пару минут меня не будет в сети…"
-			     : "⏳ Подключаюсь к узлу по BLE…");
+	op_status(-1, "%s%s", s_prefix, t.wifi ? "⏳ Ушёл на точку узла, пару минут меня не будет в сети…"
+					       : "⏳ Подключаюсь к узлу по BLE…");
 	led_set(LED_FLASH);
 	if (t.wifi) {
 		vTaskDelay(pdMS_TO_TICKS(2500)); /* страница успеет показать это сообщение */
@@ -356,6 +384,7 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 		}
 	}
 	utf8_clean(node);
+	journal(&t, node, err ? err : not_started ? "записано, но не запустилось" : NULL);
 	led_set(err || not_started ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "заливка: %s", err ? err : not_started ? "записано, но не запустилось" : "успех");
 	if (not_started) {

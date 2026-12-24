@@ -11,6 +11,11 @@ typedef struct {
 
 /* Загрузить список. NULL при успехе. */
 const char *release_fetch(void);
+/* Тихо проверить, не вышел ли новый релиз. *fresh - вышел после прошлой проверки, и о нём ещё не
+ * говорили. Прежний список при ошибке остаётся. */
+const char *release_watch(bool *fresh);
+/* Запомнить, что о текущем релизе уже сказали. */
+void release_told(void);
 int release_count(void);
 const rel_file_t *release_file(int i);
 const char *release_title(void);

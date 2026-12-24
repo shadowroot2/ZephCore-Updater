@@ -1,0 +1,32 @@
+#pragma once
+/* Очередь: прошить несколько узлов по одному, каждому свой файл. Звать под op_try(). */
+#include <stdbool.h>
+#include <stddef.h>
+
+#include "nodes.h"
+
+/* Откуда файл: номер в памяти, а с BATCH_REL - номер в релизе. */
+#define BATCH_REL  100
+#define BATCH_NONE (-1) /* подходящих файлов нет */
+#define BATCH_ASK  (-2) /* подходит несколько, выбирает человек */
+
+const char *batch_src_name(int src);
+/* Подходит ли файл узлу и доступен ли сейчас. Копия из релиза, которая уже есть в памяти, не нужна. */
+bool batch_src_ok(int node, int src);
+/* Что предложить узлу: ту же прошивку, что стояла, из релиза; отмеченную; единственную подходящую. */
+int batch_default(int node);
+/* По журналу на узле уже стоит этот файл. */
+bool batch_has(int node, int src);
+
+void batch_clear(void);
+int batch_count(void);
+/* NULL при успехе. */
+const char *batch_add(int node, int src);
+/* "0:3,2:101": узел и файл. NULL при успехе. */
+const char *batch_parse(const char *s);
+
+/* Прошить всё по порядку. При первой неудаче останавливается. */
+bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, size_t len);
+/* Попросить остановиться после текущего узла. Можно звать без замка. */
+void batch_stop(void);
+bool batch_running(void);
