@@ -97,6 +97,7 @@ void ble_init(void)
 	ble_hs_cfg.sm_sc = 1;
 	ble_hs_cfg.sm_our_key_dist = BLE_SM_PAIR_KEY_DIST_ENC;
 	ble_hs_cfg.sm_their_key_dist = BLE_SM_PAIR_KEY_DIST_ENC;
+	ble_hs_cfg.store_status_cb = ble_store_util_status_rr; /* нет места - забыть самого старого */
 	ble_store_config_init();
 	ble_att_set_preferred_mtu(247);
 	nimble_port_freertos_init(host_task);
@@ -458,14 +459,29 @@ static const char *link_connect(const ble_dev_t *dev)
 	s_nus_rx = s_nus_tx = 0;
 	xQueueReset(s_frames);
 
-	if (OP(ble_gap_connect(s_own_addr, &a, 15000, &cp, conn_event, NULL), 18000) != 0) {
-		ble_gap_conn_cancel();
-		return "Не смог подключиться по BLE";
+	/* Связь нередко рвётся сразу после соединения (0x3e). NimBLE умеет переподключаться сам, но
+	 * молча, и мы остались бы со старым номером соединения: это выключено, повторяем здесь. */
+	for (int i = 0; i < 4; i++) {
+		int rc = OP(ble_gap_connect(s_own_addr, &a, 15000, &cp, conn_event, NULL), 18000);
+
+		if (rc != 0) {
+			ESP_LOGW(TAG, "соединение: %d", rc);
+			ble_gap_conn_cancel();
+			break;
+		}
+		xQueueReset(s_notes);
+		/* Отказ от большого MTU не ошибка: пойдём пакетами по 20 байт. */
+		if (OP(ble_gattc_exchange_mtu(s_conn, mtu_cb, NULL), 10000) != 0) {
+			vTaskDelay(pdMS_TO_TICKS(200)); /* событие об обрыве приходит чуть позже */
+		}
+		if (s_connected) {
+			xQueueReset(s_frames);
+			return NULL;
+		}
+		ESP_LOGW(TAG, "связь сорвалась в начале, причина 0x%x", s_reason);
+		vTaskDelay(pdMS_TO_TICKS(500));
 	}
-	xQueueReset(s_notes);
-	/* Отказ от большого MTU не ошибка: пойдём пакетами по 20 байт. */
-	(void)OP(ble_gattc_exchange_mtu(s_conn, mtu_cb, NULL), 10000);
-	return NULL;
+	return "Не смог подключиться по BLE";
 }
 
 static const char *link_open(const ble_dev_t *dev)
@@ -707,41 +723,56 @@ static void forget(const ble_dev_t *dev)
 	ble_store_util_delete_peer(&a);
 }
 
-static const char *pair_error(int rc)
+static bool known(const ble_dev_t *dev)
 {
+	struct ble_store_key_sec k = { .peer_addr = { .type = dev->addr_type } };
+	struct ble_store_value_sec v;
+
+	memcpy(k.peer_addr.val, dev->addr, 6);
+	return ble_store_read_peer_sec(&k, &v) == 0 && v.ltk_present;
+}
+
+/* *again: PIN ни при чём, есть смысл повторить. */
+static const char *pair_error(int rc, bool *again)
+{
+	static char text[160];
 	const int sm = rc >= BLE_HS_ERR_SM_US_BASE && rc < BLE_HS_ERR_SM_PEER_BASE + 0x100 ? rc & 0xFF : 0;
 
-	ESP_LOGW(TAG, "сопряжение: 0x%x, причина обрыва 0x%x", rc, s_reason);
+	*again = false;
 	if (sm == BLE_SM_ERR_PASSKEY || sm == BLE_SM_ERR_CONFIRM_MISMATCH || sm == BLE_SM_ERR_DHKEY ||
 	    (!s_connected && (s_reason & 0xFF) == BLE_ERR_AUTH_FAIL)) {
 		return "PIN не подошёл. Проверь его в узле (get pin) и в настройках обновлятора";
 	}
-	return "Узел не дал подключиться с PIN, попробуй ещё раз";
+	*again = true;
+	snprintf(text, sizeof(text), "Узел не дал подключиться с PIN, попробуй ещё раз (код %x/%x)", rc, s_reason);
+	return text;
 }
 
-/* Подключиться, ввести PIN и подписаться на ответы. */
-static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
+static const char *comp_try(const ble_dev_t *dev, uint32_t pin, bool *again)
 {
 	const uint8_t on[2] = { 1, 0 };
+	const bool key = known(dev); /* уже знакомы: как телефон, входим по ключу, без PIN */
 	struct ble_gap_conn_desc d = { 0 };
 
-	/* Каждый раз знакомимся заново: старый ключ мог пропасть у узла вместе с настройками. */
-	forget(dev);
+	*again = true;
+	s_reason = 0;
 	const char *err = link_connect(dev);
 
 	if (err) {
 		return "Не смог подключиться к узлу. Отключи его от телефона и подойди ближе";
 	}
 	s_pin = pin;
-	s_reason = 0;
 	s_sec_rc = -1;
-	int rc = OP(ble_gap_security_initiate(s_conn), 30000);
+	/* Связь нередко рвётся сразу после соединения, тогда ждать сопряжения незачем. */
+	int rc = s_connected ? OP(ble_gap_security_initiate(s_conn), 30000) : BLE_HS_ENOTCONN;
 
 	/* Следом за отказом узел рвёт связь: настоящая причина в s_sec_rc. */
 	rc = s_sec_rc > 0 ? s_sec_rc : rc;
 	if (rc != 0) {
-		err = pair_error(rc);
 		link_close();
+		ESP_LOGW(TAG, "%s: 0x%x, причина обрыва 0x%x", key ? "вход по ключу" : "сопряжение", rc, s_reason);
+		err = pair_error(rc, again);
+		*again |= key; /* узел мог забыть ключ: дальше пойдём с PIN */
 		return err;
 	}
 	if (ble_gap_conn_find(s_conn, &d) != 0 || !d.sec_state.authenticated) {
@@ -760,10 +791,25 @@ static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
 	return NULL;
 }
 
-static void comp_close(const ble_dev_t *dev)
+/* Подключиться, войти с PIN и подписаться на ответы. */
+static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
 {
-	link_close();
+	const char *err = NULL;
+	bool again = true;
+
+	for (int i = 0; i < 4 && again; i++) {
+		if (i) {
+			ESP_LOGW(TAG, "повтор %d: %s", i, err);
+			forget(dev);
+			vTaskDelay(pdMS_TO_TICKS(2000)); /* узел снова начнёт отзываться */
+		}
+		err = comp_try(dev, pin, &again);
+		if (!err) {
+			return NULL;
+		}
+	}
 	forget(dev);
+	return err;
 }
 
 /* Отправить кадр и дождаться ответа want или ошибки. Остальное (новые сообщения) пропускаем.
@@ -814,7 +860,7 @@ const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)
 	if (!err) {
 		err = query(out);
 	}
-	comp_close(dev);
+	link_close();
 	return err;
 }
 
@@ -884,6 +930,6 @@ const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *b
 	for (int i = 0; *sent && i < 100 && s_connected; i++) {
 		vTaskDelay(pdMS_TO_TICKS(100));
 	}
-	comp_close(dev);
+	link_close();
 	return err ? err : wait_dfu(dev, dfu);
 }

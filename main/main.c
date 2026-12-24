@@ -1509,7 +1509,7 @@ static void bot_task(void *arg)
 
 			if (cfg()->web) {
 				web_address(web, sizeof(web));
-				n += snprintf(hi + n, sizeof(hi) - n, "\n🌐 %s", web);
+				n += snprintf(hi + n, sizeof(hi) - n, "\n\n🌐 %s", web);
 			}
 			if (cfg_ai()) {
 				snprintf(hi + n, sizeof(hi) - n, "\n\n🧠 ИИ-агент включён, задавайте вопросы о ZephCore");
