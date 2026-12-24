@@ -80,6 +80,40 @@ static bool role_ok(const target_t *t, const char *file)
 	return !t->comp || strstr(file, "-companion");
 }
 
+bool batch_star_move(lib_file_t *f, int n, const char *name)
+{
+	int to = -1, from = -1;
+
+	for (int i = 0; i < n; i++) {
+		if (strcmp(f[i].name, name) == 0) {
+			to = i;
+		} else if (f[i].star && fw_same_line(f[i].name, name)) {
+			from = i;
+		}
+	}
+	if (to < 0 || from < 0) {
+		return false;
+	}
+	f[from].star = false;
+	f[to].star = true;
+	return true;
+}
+
+int batch_stale(const lib_file_t *f, int n, const char *name)
+{
+	for (int i = 0; i < n; i++) {
+		bool busy = !f[i].rel || f[i].star || strcmp(f[i].name, name) == 0 || !fw_same_line(f[i].name, name);
+
+		for (int k = 0; s_run && k < s_n; k++) {
+			busy |= strcmp(s_q[k].file, f[i].name) == 0;
+		}
+		if (!busy) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 int batch_default(int node)
 {
 	const target_t *t = node_get(node);

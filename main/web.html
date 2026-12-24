@@ -68,9 +68,9 @@ function library(a){
   const c=card('💾 Прошивки в памяти');
   if(S.rel){const k=S.relAll.filter(f=>f.have).length;c.append(el('p','mut','Последний релиз: '+S.rel+'\n'+(k<S.relAll.length?'🆕 В памяти файлов из него: '+k+' из '+S.relAll.length:'✅ Весь в памяти')))}
   c.append(el('p','mut',S.libSum));
-  if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.'));
+  if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
   S.lib.forEach((f,i)=>{
-    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)));
+    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
     const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
     const z=el('button','dim',f.star?'⭐':'☆',()=>act('star',i));z.setAttribute('aria-label','Для автопрошивки: '+f.file);z.setAttribute('aria-pressed',f.star);
     d.append(n,z,b);c.append(d)});

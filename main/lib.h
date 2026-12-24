@@ -8,6 +8,7 @@ typedef struct {
 	char name[96];
 	uint32_t size;
 	bool star; /* выбран для автопрошивки, один на плату */
+	bool rel;  /* скачан из релиза: новая сборка его заменит */
 } lib_file_t;
 
 typedef void (*lib_progress_fn)(const char *text);
@@ -36,5 +37,7 @@ bool lib_auto(void (*pct)(int), lib_progress_fn say, char *out, size_t len);
 const char *lib_fetch_release(int k);
 /* Скачать и сохранить файл релиза k. */
 const char *lib_save_release(int k);
+/* Что последнее скачивание из релиза сделало с прежними сборками. Начинается с пустой строки, "" - ничего. */
+const char *lib_note(void);
 /* Скачать весь последний релиз. out - итог для человека. */
 bool lib_save_all(lib_progress_fn cb, char *out, size_t len);

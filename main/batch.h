@@ -3,6 +3,7 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+#include "lib.h"
 #include "nodes.h"
 
 /* Откуда файл: номер в памяти, а с BATCH_REL - номер в релизе. */
@@ -16,6 +17,11 @@ const char *batch_src_name(int src);
 bool batch_src_ok(int node, int src);
 /* Что предложить узлу: ту же прошивку, что стояла, из релиза; отмеченную; единственную подходящую. */
 int batch_default(int node);
+/* Свежая сборка name лежит в f: забрать ⭐ у прежней сборки той же платы, роли и варианта.
+ * false - забирать не у кого. */
+bool batch_star_move(lib_file_t *f, int n, const char *name);
+/* Прежняя сборка файла name, которую можно удалить: тоже из релиза, без ⭐ и не ждёт в очереди. -1 - нет. */
+int batch_stale(const lib_file_t *f, int n, const char *name);
 /* По журналу на узле уже стоит этот файл. */
 bool batch_has(int node, int src);
 

@@ -8,6 +8,7 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include "batch.h"
 #include "dl.h"
 #include "esp_heap_caps.h"
 #include "esp_littlefs.h"
@@ -25,6 +26,7 @@
 #define ROOT "/lib"
 #define TMP  ROOT "/.tmp"
 #define STARS ROOT "/.stars" /* имена отмеченных файлов, по одному в строке */
+#define RELS  ROOT "/.rels"  /* так же: скачанные из релиза */
 #define MAX_FILES 64
 #define RESERVE   (64 * 1024) /* служебное место LittleFS и журнал */
 
@@ -59,16 +61,19 @@ static int by_name(const void *a, const void *b)
 	return strcmp(((const lib_file_t *)a)->name, ((const lib_file_t *)b)->name);
 }
 
-static void load_stars(void)
+/* Отметки лежат списками имён: ⭐ и «скачан из релиза». */
+static bool *mark_of(lib_file_t *f, const char *list) { return strcmp(list, STARS) == 0 ? &f->star : &f->rel; }
+
+static void load_marks(const char *list)
 {
 	char line[128];
-	FILE *f = fopen(STARS, "r");
+	FILE *f = fopen(list, "r");
 
 	while (f && fgets(line, sizeof(line), f)) {
 		line[strcspn(line, "\n")] = 0;
 		for (int i = 0; i < s_n; i++) {
 			if (strcmp(s_files[i].name, line) == 0) {
-				s_files[i].star = true;
+				*mark_of(&s_files[i], list) = true;
 			}
 		}
 	}
@@ -77,20 +82,20 @@ static void load_stars(void)
 	}
 }
 
-static bool save_stars(void)
+static bool save_marks(const char *list)
 {
 	FILE *f = fopen(TMP, "w");
 	bool ok = f != NULL;
 
 	for (int i = 0; ok && i < s_n; i++) {
-		if (s_files[i].star) {
+		if (*mark_of(&s_files[i], list)) {
 			ok = fprintf(f, "%s\n", s_files[i].name) > 0;
 		}
 	}
 	if (f && fclose(f) != 0) {
 		ok = false;
 	}
-	return ok && rename(TMP, STARS) == 0;
+	return ok && rename(TMP, list) == 0;
 }
 
 static void refresh(void)
@@ -108,7 +113,7 @@ static void refresh(void)
 		path_of(e->d_name, path, sizeof(path));
 		if (stat(path, &st) == 0) {
 			strcpy(s_files[s_n].name, e->d_name);
-			s_files[s_n].star = false;
+			s_files[s_n].star = s_files[s_n].rel = false;
 			s_files[s_n++].size = st.st_size;
 		}
 	}
@@ -116,7 +121,8 @@ static void refresh(void)
 		closedir(d);
 	}
 	qsort(s_files, s_n, sizeof(s_files[0]), by_name);
-	load_stars();
+	load_marks(STARS);
+	load_marks(RELS);
 	s_free = count_free();
 }
 
@@ -206,14 +212,74 @@ static const char *write_out(const char *raw)
 	return err;
 }
 
+static int s_moved, s_gone; /* что изменилось при последнем скачивании из релиза */
+
+const char *lib_note(void)
+{
+	static char t[192];
+	int n = 0;
+
+	t[0] = 0;
+	if (s_moved) {
+		n = snprintf(t, sizeof(t), "\n\n⭐ Перенёс отметку на новую сборку, файлов: %d", s_moved);
+	}
+	if (s_gone) {
+		snprintf(t + n, sizeof(t) - n, "\n\n🗑 Удалил прежние сборки из релиза, файлов: %d", s_gone);
+	}
+	return t;
+}
+
+static bool set_rel(const char *name, bool on)
+{
+	for (int i = 0; i < s_n; i++) {
+		if (strcmp(s_files[i].name, name) == 0 && s_files[i].rel != on) {
+			s_files[i].rel = on;
+			if (!save_marks(RELS)) {
+				refresh();
+				return false;
+			}
+		}
+	}
+	return true;
+}
+
+/* Файл релиза уже в памяти: пометить его и убрать прежние сборки, тоже скачанные из релиза.
+ * Свои файлы пользователя и ⭐ не удаляем. */
+static void release_saved(const char *name, bool fresh)
+{
+	char path[128];
+	int i;
+
+	if (!set_rel(name, true)) {
+		return;
+	}
+	if (fresh && batch_star_move(s_files, s_n, name)) {
+		s_moved += save_marks(STARS);
+		refresh(); /* не записалось - ⭐ осталась на прежнем файле, и он не удалится */
+	}
+	while ((i = batch_stale(s_files, s_n, name)) >= 0) {
+		path_of(s_files[i].name, path, sizeof(path));
+		ESP_LOGI(TAG, "прежняя сборка %s", s_files[i].name);
+		if (unlink(path) != 0) {
+			break;
+		}
+		s_gone++;
+		refresh();
+	}
+}
+
 const char *lib_save_current(void)
 {
 	const fw_info_t *fw = fw_store_get();
 	char res[192];
+	const bool same = fw && lib_has(fw->name, fw_store_size());
 	const char *err = !fw ? "Нет проверенного файла"
 			: fw->kind == FW_SELF ? "Это прошивка обновлятора, в памяти хранятся только узлы"
 					      : write_out(fw->name);
 
+	if (!err && !same) {
+		set_rel(fw->name, false); /* свой файл под именем из релиза: сами не удалим */
+	}
 	ESP_LOGI(TAG, "сохранение: %s", err ? err : fw->name);
 	snprintf(res, sizeof(res), "%s %s", err ? "❌" : "💾 Сохранено в память:", err ? err : fw->name);
 	core_touch();
@@ -308,7 +374,7 @@ const char *lib_star(int i)
 		}
 	}
 	s_files[i].star = on;
-	const char *err = save_stars() ? NULL : "Отметка не сохранилась";
+	const char *err = save_marks(STARS) ? NULL : "Отметка не сохранилась";
 
 	snprintf(res, sizeof(res), "%s %s", err ? "❌ Отметка не сохранилась:"
 		 : on ? "⭐ Для автопрошивки:" : "☆ Отметка снята:", s_files[i].name);
@@ -341,8 +407,9 @@ static int auto_file(const target_t *t)
 const char *lib_fetch_release(int k)
 {
 	const rel_file_t *f = release_file(k);
-	char res[320];
+	char res[448];
 
+	s_moved = s_gone = 0;
 	op_status(-1, "⬇️ Скачиваю %s…", f->name);
 	led_set(LED_DOWNLOAD);
 	const char *err = core_file_done(f->name, dl_to_store(f->url, f->size));
@@ -353,9 +420,14 @@ const char *lib_fetch_release(int k)
 	op_status(-1, "💾 Сохраняю в память %s…", f->name);
 	const char *why = write_out(f->name); /* залить можно и без копии: это не ошибка */
 
+	if (!why) {
+		release_saved(f->name, true);
+	}
+
 	ESP_LOGI(TAG, "%s: %s", f->name, why ? why : "сохранён");
-	snprintf(res, sizeof(res), "✅ Файл проверен%s %s%s%s", why ? ":" : " и сохранён в память:", f->name,
-		 why ? "\n\n⚠️ В память не сохранил: " : "", why ? why : "");
+	snprintf(res, sizeof(res), "✅ Файл проверен%s %s%s%s%s", why ? ":" : " и сохранён в память:", f->name,
+		 why ? "\n\n⚠️ В память не сохранил: " : "", why ? why : "",
+		 lib_note());
 	core_touch();
 	op_result(true, res);
 	return NULL;
@@ -426,6 +498,9 @@ static const char *fetch(const rel_file_t *f)
 	if (!err) {
 		err = write_out(f->name);
 	}
+	if (!err) {
+		release_saved(f->name, true);
+	}
 	fw_store_clear();
 	ESP_LOGI(TAG, "%s: %s", f->name, err ? err : "сохранён");
 	return err;
@@ -434,15 +509,16 @@ static const char *fetch(const rel_file_t *f)
 const char *lib_save_release(int k)
 {
 	const rel_file_t *f = release_file(k);
-	char res[192];
+	char res[384];
 
+	s_moved = s_gone = 0;
 	op_status(-1, "⬇️ Сохраняю в память %s…", f->name);
 	led_set(LED_DOWNLOAD);
 	const char *err = fetch(f);
 
 	led_set(err ? LED_ERROR : LED_OK);
-	snprintf(res, sizeof(res), "%s %s%s%s", err ? "❌" : "💾 Сохранено в память:", f->name,
-		 err ? ": " : "", err ? err : "");
+	snprintf(res, sizeof(res), "%s %s%s%s%s", err ? "❌" : "💾 Сохранено в память:", f->name,
+		 err ? ": " : "", err ? err : "", lib_note());
 	core_touch();
 	op_result(!err, res);
 	return err;
@@ -451,7 +527,9 @@ const char *lib_save_release(int k)
 bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 {
 	int saved = 0, had = 0;
-	char text[160], sum[64];
+	char text[160], sum[288];
+
+	s_moved = s_gone = 0;
 
 	op_status(-1, "🔍 Смотрю последний релиз…");
 	const char *err = s_ok ? release_fetch() : "Память прошивок недоступна", *bad = "";
@@ -463,6 +541,7 @@ bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 
 		if (lib_has(f->name, f->size)) {
 			had++;
+			release_saved(f->name, false);
 			continue;
 		}
 		snprintf(text, sizeof(text), "⬇️ Сохраняю релиз, %d из %d\n%s", k + 1, n, f->name);
@@ -477,6 +556,7 @@ bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 	}
 	led_set(err ? LED_ERROR : LED_OK);
 	lib_summary(sum, sizeof(sum));
+	strlcat(sum, lib_note(), sizeof(sum));
 	if (err) {
 		snprintf(out, len, "❌ %s%s%s\nУспел сохранить: %d. Нажми ещё раз, готовые файлы пропущу.\n%s",
 			 bad, bad[0] ? ": " : "", err, saved, sum);

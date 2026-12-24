@@ -718,6 +718,9 @@ static void do_release_file(int i)
 	int msg = tg_send(text, NULL);
 
 	file_checked(msg, lib_fetch_release(i));
+	if (lib_note()[0]) {
+		tg_send(lib_note() + 2, NULL); /* без пустой строки в начале */
+	}
 }
 
 /* ---------- Память прошивок ---------- */
@@ -743,11 +746,12 @@ static void do_files(void)
 			n += snprintf(text + n, sizeof(text) - n, "…и ещё %d\n", lib_count() - i);
 			break;
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "", f->name,
-			      (unsigned)(f->size / 1024));
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "",
+			      f->rel ? "📥 " : "", f->name, (unsigned)(f->size / 1024));
 	}
 	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память».\n"
-		 "⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.");
+		 "⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.\n"
+		 "📥 скачан из релиза: новая сборка заменит его сама.");
 	kb = row(kb, "📥 Сохранить весь релиз", 'A', 0);
 	row(kb, "📥 Выбрать из релиза", 'R', 0);
 	if (lib_count()) {
@@ -768,7 +772,7 @@ static cJSON *files_kb(void) { return row(NULL, "💾 К списку", 'F', 0);
 
 static void do_save_all(void)
 {
-	char text[384];
+	char text[640];
 
 	core_touch();
 	s_lib_msg = tg_send("🔍 Смотрю последний релиз…", NULL);
@@ -801,7 +805,7 @@ static void do_release_lib(void)
 static void do_save_one(int k)
 {
 	const rel_file_t *f = release_file(k);
-	char text[256];
+	char text[448];
 
 	core_touch();
 	if (lib_has(f->name, f->size)) {
@@ -812,8 +816,8 @@ static void do_save_one(int k)
 	int msg = tg_send(text, NULL);
 	const char *err = lib_save_release(k);
 
-	snprintf(text, sizeof(text), "%s %s%s%s", err ? "❌" : "💾 Сохранено:", f->name, err ? ": " : "",
-		 err ? err : "");
+	snprintf(text, sizeof(text), "%s %s%s%s%s", err ? "❌" : "💾 Сохранено:", f->name, err ? ": " : "",
+		 err ? err : "", lib_note());
 	show(msg, text, files_kb());
 }
 

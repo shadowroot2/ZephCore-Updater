@@ -490,6 +490,7 @@ static void lib_json(cJSON *j)
 		cJSON_AddStringToObject(f, "file", s);
 		cJSON_AddNumberToObject(f, "size", lib_get(k)->size);
 		cJSON_AddBoolToObject(f, "star", lib_get(k)->star);
+		cJSON_AddBoolToObject(f, "fromRel", lib_get(k)->rel);
 		cJSON_AddItemToArray(lib, f);
 	}
 	for (int k = 0; k < release_count(); k++) {

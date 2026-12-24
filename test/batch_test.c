@@ -121,6 +121,35 @@ int main(void)
 	strcpy(dev[1].board, "T1000-E");
 	unlink(JRN_PATH); jrn_load();
 	assert(batch_default(1) == 2);
+	/* Новая сборка забирает ⭐ только у своей платы, роли и варианта. */
+	reset();
+	L("t1000_e-companion-OTA-1.zip", 1, true);
+	L("t1000_e-companion-OTA-2.zip", 2, false);
+	L("rak4631-repeater-OTA-1.zip", 3, true);
+	L("rak4631-companion-OTA-2.zip", 4, false);
+	L("lilygo_techo-companion-OTA-1.zip", 5, true);
+	L("lilygo_techo-companion-433-OTA-2.zip", 6, false);
+	assert(batch_star_move(lib, nlib, "t1000_e-companion-OTA-2.zip") && !lib[0].star && lib[1].star);
+	assert(!batch_star_move(lib, nlib, "t1000_e-companion-OTA-2.zip") && lib[1].star);
+	assert(!batch_star_move(lib, nlib, "rak4631-companion-OTA-2.zip") && lib[2].star && !lib[3].star);
+	assert(!batch_star_move(lib, nlib, "lilygo_techo-companion-433-OTA-2.zip") && lib[4].star && !lib[5].star);
+	assert(!batch_star_move(lib, nlib, "t1000_e-companion-OTA-3.zip") && lib[1].star); /* не сохранился */
+
+	/* Удаляем только прежнюю сборку из релиза: не свою, не ⭐, не другую роль и не саму новую. */
+	const char *fresh = "t1000_e-companion-OTA-9.zip";
+
+	reset();
+	L("t1000_e-companion-OTA-1.zip", 1, false);
+	L("t1000_e-repeater-OTA-1.zip", 2, false);
+	L("t1000_e-companion-433-OTA-1.zip", 3, false);
+	L(fresh, 4, false);
+	lib[1].rel = lib[2].rel = lib[3].rel = true;
+	assert(batch_stale(lib, nlib, fresh) == -1); /* прежняя - свой файл */
+	lib[0].rel = true;
+	assert(batch_stale(lib, nlib, fresh) == 0);
+	lib[0].star = true;
+	assert(batch_stale(lib, nlib, fresh) == -1);
+
 	/* MAMA и обычная M3 друг друга сами не заменяют. */
 	reset();
 	L("thinknode_m3-companion-OTA-1.zip", 1, true);
