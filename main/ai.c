@@ -17,9 +17,7 @@ static const char *TAG = "ai";
 
 #define API      "https://generativelanguage.googleapis.com/v1beta/models/"
 #define DOCS_URL "https://raw.githubusercontent.com/shadowroot2/ZephCore/master/"
-#define DOCS_MAX (900 * 1024)
 #define RESP_MAX (128 * 1024)
-#define DOCS_AGE_US (24 * 3600 * 1000000LL) /* раз в сутки перечитываем: вышел новый релиз */
 #define PREV_AGE_US (30 * 60 * 1000000LL)   /* сколько помним прошлый вопрос */
 #define ANSWER_MAX  3600 /* предел сообщения Telegram - 4096 знаков UTF-16, остаток под ссылки */
 #define LINKS_MAX   3
@@ -28,13 +26,22 @@ static const char *TAG = "ai";
 /* Вторая модель выручает, когда первую сняли, перегрузили или кончился её лимит. */
 static const char *const MODELS[] = { "gemini-3.5-flash-lite", "gemini-flash-latest" };
 
-static const char *const DOCS[] = {
-	"docs/COMMANDS.MD", /* без него не отвечаем, он первый */
-	"docs/cli/companion.md", "docs/cli/repeater.md", "docs/cli/room-server.md",
-	"docs/cli/bridge.md", "docs/cli/observer.md", "docs/CLI_commands.md",
-	"docs/features/functions.md", "docs/features/ui.md", "docs/features/hardware.md",
-	"docs/FORWARDER.md", "docs/MESHTIMESYNC.md", "docs/OFFGRID.md",
-	"docs/supported_boards.md", "README.md",
+/* Модель сама открывает нужные файлы. Инструмент принимает до 20 ссылок в запросе. */
+static const struct {
+	const char *path, *about;
+} DOCS[] = {
+	{ "docs/cli/companion.md", "команды компаньона: пин-код, Bluetooth, экран, звук" },
+	{ "docs/cli/repeater.md", "команды репитера" },
+	{ "docs/cli/bridge.md", "команды моста" },
+	{ "docs/CLI_commands.md", "все команды подробно, в том числе сервер комнат и наблюдатель" },
+	{ "docs/features/functions.md", "функции прошивки" },
+	{ "docs/features/ui.md", "экран, меню и кнопки" },
+	{ "docs/features/hardware.md", "железо: питание, датчики, GPS" },
+	{ "docs/FORWARDER.md", "пересылка пакетов" },
+	{ "docs/MESHTIMESYNC.md", "синхронизация времени" },
+	{ "docs/OFFGRID.md", "режим offgrid" },
+	{ "docs/supported_boards.md", "поддерживаемые платы" },
+	{ "README.md", "обзор прошивки, установка и сборка" },
 };
 
 #define NDOCS (sizeof(DOCS) / sizeof(DOCS[0]))
@@ -44,23 +51,24 @@ extern const char updater_readme[] asm("_binary_README_md_start");
 static const char RULES[] =
 	"Ты помощник по прошивке ZephCore (MeshCore на Zephyr, сборка ShadoW) и по обновлятору "
 	"ZephCore Updater. Отвечай на языке вопроса, коротко и по делу, до 2500 знаков.\n"
-	"Используй только документацию ниже. Прежде чем ответить, просмотри все файлы: нужное "
-	"бывает в файле роли (docs/cli/...), а термин может быть английским или другим словом, "
-	"например пин-код - это pin или passkey. Если ответа нет ни в одном файле, так и скажи, "
-	"ничего не додумывай. Команды и параметры приводи точно как в документации, без изменений.\n"
+	"Используй только документацию: README обновлятора ниже и файлы ZephCore по ссылкам из "
+	"сообщения. На вопрос о ZephCore не отвечай по памяти: сначала открой файлы, "
+	"подходящие по теме и роли. Роль не названа или ответа там нет - открой и другие, для "
+	"команд это docs/CLI_commands.md. Термин может быть "
+	"английским или другим словом, например пин-код - это pin или passkey. Если ответа нет ни в "
+	"одном файле или файлы не открылись, так и скажи, ничего не додумывай. Команды и параметры приводи точно как в документации, без изменений.\n"
 	"Указывай, для какой роли команда (репитер, компаньон, сервер комнат) и работает ли она "
 	"удалённо, если это написано. Предупреждай, если команда стирает данные или может "
 	"оставить узел без связи.\n"
 	"Ты не управляешь узлами и обновлятором и ничего не выполняешь, только объясняешь.\n"
 	"Пиши простым текстом без Markdown, таблиц и HTML, каждую команду с новой строки.\n"
-	"Последней строкой укажи: Источник: имя файла точно как в заголовке «=== Файл», и раздел. "
+	"Последней строкой укажи: Источник: имя файла точно как в списке (или README обновлятора) и раздел. "
 	"Если файлов несколько, перечисли до трёх в этой же строке. Ссылки не пиши, их добавят "
 	"автоматически.\n";
 
-static char *s_docs; /* собранная документация, PSRAM */
-static bool s_docs_all; /* скачались все файлы */
-static int64_t s_docs_at, s_prev_at;
+static int64_t s_prev_at;
 static char *s_prev_q, *s_prev_a;
+static int s_opened; /* сколько файлов открыто для последнего ответа */
 
 /* Дочитать ответ сервера в buf. Длина или -1, если он пришёл не целиком. */
 static int read_all(esp_http_client_handle_t c, char *buf, int max)
@@ -82,85 +90,6 @@ static int read_all(esp_http_client_handle_t c, char *buf, int max)
 	return esp_http_client_is_complete_data_received(c) ? len : -1;
 }
 
-/* Скачать url в buf. Длина или -1. */
-static int get_url(const char *url, char *buf, int max)
-{
-	int n = -1;
-	esp_http_client_config_t hc = {
-		.url = url, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
-		.buffer_size = 4096, .user_agent = "zephcore-updater",
-	};
-	esp_http_client_handle_t c = esp_http_client_init(&hc);
-
-	if (!c) {
-		return -1;
-	}
-	if (esp_http_client_open(c, 0) == ESP_OK && esp_http_client_fetch_headers(c) >= 0 &&
-	    esp_http_client_get_status_code(c) == 200) {
-		n = read_all(c, buf, max);
-	}
-	esp_http_client_cleanup(c);
-	return n;
-}
-
-static int get_doc(const char *path, char *buf, int max)
-{
-	char url[160];
-
-	snprintf(url, sizeof(url), DOCS_URL "%s", path);
-	int n = get_url(url, buf, max);
-
-	ESP_LOGI(TAG, "%s: %d байт", path, n);
-	return n;
-}
-
-void ai_refresh(void) { s_docs_at = esp_timer_get_time() - DOCS_AGE_US; }
-
-static const char *load_docs(void)
-{
-	if (s_docs && esp_timer_get_time() - s_docs_at < DOCS_AGE_US) {
-		return NULL;
-	}
-	char *b = heap_caps_malloc(DOCS_MAX, MALLOC_CAP_SPIRAM);
-
-	if (!b) {
-		return s_docs ? NULL : "Не хватило памяти";
-	}
-	int len = snprintf(b, DOCS_MAX, "=== Файл: README обновлятора ===\n%s\n", updater_readme);
-	bool all = true;
-
-	for (size_t i = 0; i < NDOCS; i++) {
-		int head = snprintf(b + len, DOCS_MAX - len, "\n=== Файл: %s ===\n", DOCS[i]);
-
-		if (len + head >= DOCS_MAX - 512) {
-			b[len] = 0;
-			all = false;
-			break;
-		}
-		int n = get_doc(DOCS[i], b + len + head, DOCS_MAX - len - head - 1);
-
-		if (n <= 0) {
-			b[len] = 0;
-			all = false;
-			if (i == 0) { /* без справочника команд отвечать не по чему */
-				free(b);
-				return s_docs ? NULL : "Документация не скачалась с GitHub, попробуй ещё раз";
-			}
-			continue;
-		}
-		len += head + n;
-	}
-	char *fit = heap_caps_realloc(b, len + 1, MALLOC_CAP_SPIRAM);
-
-	free(s_docs);
-	s_docs = fit ? fit : b;
-	s_docs_all = all;
-	ESP_LOGI(TAG, "документация: %d байт%s", len, all ? "" : ", не вся");
-	/* Скачалось не всё: отвечаем по тому, что есть, но через 10 минут пробуем снова. */
-	s_docs_at = esp_timer_get_time() - (all ? 0 : DOCS_AGE_US - 600 * 1000000LL);
-	return NULL;
-}
-
 static void add_turn(cJSON *list, const char *role, const char *text)
 {
 	cJSON *t = cJSON_CreateObject(), *p = cJSON_CreateObject();
@@ -173,8 +102,31 @@ static void add_turn(cJSON *list, const char *role, const char *text)
 	cJSON_AddItemToArray(list, t);
 }
 
+/* Вопрос вместе со списком ссылок: открываются только адреса из самого сообщения. */
+static char *with_links(const char *question)
+{
+	const size_t max = strlen(question) + 4096;
+	char *b = heap_caps_malloc(max, MALLOC_CAP_SPIRAM);
+
+	if (!b) {
+		return NULL;
+	}
+	size_t n = snprintf(b, max, "Вопрос: %s\n\nФайлы документации ZephCore:\n", question);
+
+	for (size_t i = 0; i < NDOCS && n < max; i++) {
+		n += snprintf(b + n, max - n, "%s (%s): " DOCS_URL "%s\n", DOCS[i].path, DOCS[i].about,
+			      DOCS[i].path);
+	}
+	return b;
+}
+
 static char *build(const char *question)
 {
+	char *ask = with_links(question);
+
+	if (!ask) {
+		return NULL;
+	}
 	cJSON *j = cJSON_CreateObject(), *sys = cJSON_AddObjectToObject(j, "systemInstruction");
 	cJSON *parts = cJSON_AddArrayToObject(sys, "parts"), *p;
 	cJSON *list = cJSON_AddArrayToObject(j, "contents");
@@ -183,13 +135,20 @@ static char *build(const char *question)
 	cJSON_AddStringToObject(p, "text", RULES);
 	cJSON_AddItemToArray(parts, p);
 	p = cJSON_CreateObject();
-	cJSON_AddItemToObject(p, "text", cJSON_CreateStringReference(s_docs)); /* без копии */
+	cJSON_AddStringToObject(p, "text", "=== README обновлятора ===");
+	cJSON_AddItemToArray(parts, p);
+	p = cJSON_CreateObject();
+	cJSON_AddItemToObject(p, "text", cJSON_CreateStringReference(updater_readme)); /* без копии */
 	cJSON_AddItemToArray(parts, p);
 	if (s_prev_q && s_prev_a && esp_timer_get_time() - s_prev_at < PREV_AGE_US) {
 		add_turn(list, "user", s_prev_q);
 		add_turn(list, "model", s_prev_a);
 	}
-	add_turn(list, "user", question);
+	add_turn(list, "user", ask);
+	free(ask);
+	p = cJSON_CreateObject();
+	cJSON_AddObjectToObject(p, "url_context");
+	cJSON_AddItemToArray(cJSON_AddArrayToObject(j, "tools"), p);
 	cJSON *gen = cJSON_AddObjectToObject(j, "generationConfig");
 
 	/* По умолчанию эта модель почти не размышляет и в длинном тексте пропускает нужное. */
@@ -242,16 +201,32 @@ static void add_links(char *out, size_t len)
 	const size_t end = strlen(out); /* в добавленных ссылках уже не ищем */
 
 	for (size_t i = 0; src && i < NDOCS && links < LINKS_MAX; i++) {
-		const char *slash = strrchr(DOCS[i], '/'), *base = slash ? slash + 1 : DOCS[i];
+		const char *slash = strrchr(DOCS[i].path, '/'), *base = slash ? slash + 1 : DOCS[i].path;
 		const char *hit = strstr(src, base);
 
 		if (hit && hit < out + end) {
 			size_t n = strlen(out);
 
-			snprintf(out + n, len - n, "\n🔗 " VIEW_URL "%s", DOCS[i]);
+			snprintf(out + n, len - n, "\n🔗 " VIEW_URL "%s", DOCS[i].path);
 			links++;
 		}
 	}
+}
+
+/* Сколько файлов модель действительно открыла. */
+static int opened(cJSON *cand)
+{
+	cJSON *m = cJSON_GetObjectItem(cand, "urlContextMetadata"), *e;
+	int ok = 0;
+
+	cJSON_ArrayForEach(e, cJSON_GetObjectItem(m, "urlMetadata")) {
+		const char *u = cJSON_GetStringValue(cJSON_GetObjectItem(e, "retrievedUrl"));
+		const char *st = cJSON_GetStringValue(cJSON_GetObjectItem(e, "urlRetrievalStatus"));
+
+		ESP_LOGI(TAG, "%s: %s", u ? u : "?", st ? st : "?");
+		ok += st && strcmp(st, "URL_RETRIEVAL_STATUS_SUCCESS") == 0;
+	}
+	return ok;
 }
 
 /* Разобрать ответ модели. */
@@ -271,6 +246,7 @@ static const char *take_answer(cJSON *j, char *out, size_t len)
 			n += strlcpy(raw + n, t, len - n);
 		}
 	}
+	s_opened = opened(cand);
 	utf8_clean_text(raw);
 	plain(raw, out, len);
 	free(raw);
@@ -287,7 +263,7 @@ static const char *request(const char *model, const char *body, char *out, size_
 	*next = false;
 	snprintf(url, sizeof(url), API "%s:generateContent", model);
 	esp_http_client_config_t hc = {
-		.url = url, .method = HTTP_METHOD_POST, .timeout_ms = 60000,
+		.url = url, .method = HTTP_METHOD_POST, .timeout_ms = 90000, /* модель ещё ходит по ссылкам */
 		.crt_bundle_attach = esp_crt_bundle_attach, .buffer_size = 4096,
 	};
 	char *resp = heap_caps_malloc(RESP_MAX, MALLOC_CAP_SPIRAM);
@@ -361,12 +337,8 @@ static char *keep(char *old, const char *s)
 
 const char *ai_ask(const char *question, char *out, size_t len)
 {
-	const char *err = load_docs();
+	const char *err = NULL;
 	bool next = true;
-
-	if (err) {
-		return err;
-	}
 	char *body = build(question);
 
 	if (!body) {
@@ -384,8 +356,8 @@ const char *ai_ask(const char *question, char *out, size_t len)
 		s_prev_a = keep(s_prev_a, out);
 		s_prev_at = esp_timer_get_time();
 		add_links(out, len);
-		if (!s_docs_all) {
-			strlcat(out, "\n\n⚠️ Часть документации не скачалась, ответ может быть неполным.", len);
+		if (!s_opened && !strstr(out, "README обновлятора")) {
+			strlcat(out, "\n\n⚠️ Модель не открыла документацию, ответ может быть неточным.", len);
 		}
 	}
 	return err;

@@ -724,14 +724,9 @@ static void show_ai(int msg)
 	}
 	const bool on = cfg_ai();
 
-	cJSON *kb = row(NULL, on ? "Выключить" : "Включить", 'i', !on);
-
-	if (on) {
-		row(kb, "🔄 Обновить документацию", 'j', 0);
-	}
 	show(msg, on ? "🧠 ИИ-помощник включён\n\nНапиши вопрос о ZephCore обычным сообщением."
 		     : "🧠 ИИ-помощник выключен\n\nКлюч сохранён, вопросы в Google не отправляются.",
-	     kb);
+	     row(NULL, on ? "Выключить" : "Включить", 'i', !on));
 }
 
 static void on_text(const char *t)
@@ -825,10 +820,6 @@ static void on_callback(cJSON *cb)
 		do_self_release();
 	} else if (act == 'w') {
 		ask_setup();
-	} else if (act == 'j') {
-		core_touch();
-		ai_refresh();
-		tg_send("🔄 Перечитаю документацию с GitHub при следующем вопросе", NULL);
 	} else if (act == 'i') {
 		if (cfg_set_ai(i == 1) != ESP_OK) {
 			tg_send("❌ Не сохранилось", NULL);
