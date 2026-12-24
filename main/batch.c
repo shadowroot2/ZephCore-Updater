@@ -228,7 +228,7 @@ bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, si
 		node_describe(node_get(s_q[done].node), name, sizeof(name), info, sizeof(info));
 		snprintf(text, sizeof(text), "📋 Узел %d из %d: %s", done + 1, s_n, name);
 		node_set_prefix(text);
-		add(text, sizeof(text), "\n📦 %s", s_q[done].file);
+		add(text, sizeof(text), "\n\n📦 %s", s_q[done].file);
 		say(text);
 		const char *err = prepare(done);
 

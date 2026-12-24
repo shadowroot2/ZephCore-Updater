@@ -352,7 +352,7 @@ const char *lib_fetch_release(int k)
 
 	ESP_LOGI(TAG, "%s: %s", f->name, why ? why : "сохранён");
 	snprintf(res, sizeof(res), "✅ Файл проверен%s %s%s%s", why ? ":" : " и сохранён в память:", f->name,
-		 why ? "\n⚠️ В память не сохранил: " : "", why ? why : "");
+		 why ? "\n\n⚠️ В память не сохранил: " : "", why ? why : "");
 	core_touch();
 	op_result(true, res);
 	return NULL;
@@ -407,7 +407,7 @@ bool lib_auto(void (*pct)(int), lib_progress_fn say, char *out, size_t len)
 		return false;
 	}
 	node_describe(node_get(0), name, sizeof(name), info, sizeof(info));
-	snprintf(text, sizeof(text), "⏳ Автопрошивка: %s (%s)\n📦 %s", name, info, fw_store_get()->name);
+	snprintf(text, sizeof(text), "⏳ Автопрошивка: %s (%s)\n\n📦 %s", name, info, fw_store_get()->name);
 	say(text);
 	return node_flash(0, pct, out, len);
 }

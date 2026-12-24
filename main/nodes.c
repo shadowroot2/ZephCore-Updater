@@ -427,7 +427,7 @@ const char *node_prefix(void) { return s_prefix; }
 
 void node_set_prefix(const char *s)
 {
-	snprintf(s_prefix, sizeof(s_prefix), "%.120s%s", s, s[0] ? "\n" : "");
+	snprintf(s_prefix, sizeof(s_prefix), "%.120s%s", s, s[0] ? "\n\n" : "");
 	utf8_clean_text(s_prefix);
 }
 

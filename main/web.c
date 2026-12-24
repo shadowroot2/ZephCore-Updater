@@ -75,7 +75,7 @@ static void report(const char *text)
 		s_msg = 0;
 		return;
 	}
-	snprintf(b, sizeof(b), "%s\n%s", s_from, text);
+	snprintf(b, sizeof(b), "%s\n\n%s", s_from, text);
 	if (!s_msg || !tg_edit(s_msg, b, NULL)) {
 		s_msg = tg_send(b, NULL);
 	}
@@ -91,9 +91,9 @@ static void on_progress(int pct)
 		return;
 	}
 	if (pct < 0) {
-		snprintf(b, sizeof(b), "%s\n%s%s", s_from, node_prefix(), node_stage(pct));
+		snprintf(b, sizeof(b), "%s\n\n%s%s", s_from, node_prefix(), node_stage(pct));
 	} else {
-		snprintf(b, sizeof(b), "%s\n%s⏳ Заливаю… %d %%", s_from, node_prefix(), pct);
+		snprintf(b, sizeof(b), "%s\n\n%s⏳ Заливаю… %d %%", s_from, node_prefix(), pct);
 	}
 	if (!tg_edit(s_msg, b, NULL)) {
 		s_msg = 0; /* связь пропала: дальше заливаем молча */
@@ -254,7 +254,7 @@ static void job_task(void *arg)
 		bool flash = strcmp(s_job.act, "flash") == 0;
 
 		node_describe(node_get(s_job.i), name, sizeof(name), info, sizeof(info));
-		snprintf(out, sizeof(out), flash ? "⏳ Заливаю в %s (%s)\n📦 %s"
+		snprintf(out, sizeof(out), flash ? "⏳ Заливаю в %s (%s)\n\n📦 %s"
 						 : "↩️ Возвращаю без прошивки: %s (%s)",
 			 name, info, fw ? fw->name : "");
 		report(out);

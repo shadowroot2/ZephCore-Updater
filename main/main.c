@@ -179,7 +179,7 @@ static void ask_flash(int msg)
 
 	node_describe(t, name, sizeof(name), info, sizeof(info));
 	if (fw && m != BOARD_MISMATCH) {
-		snprintf(text, sizeof(text), "✅ Файл проверен. Залить?\n\n📦 %s\n%s %s\n     %s%s",
+		snprintf(text, sizeof(text), "✅ Файл проверен. Залить?\n\n📦 %s\n\n%s %s\n     %s%s",
 			 fw->name, node_dot(t), name, info,
 			 m == BOARD_UNKNOWN ? "\n\n⚠️ Имя загрузчика незнакомое, плату проверить "
 					      "не могу. Чужая прошивка не запустится."
@@ -493,7 +493,7 @@ static void show_queue_files(int i)
 			kb = row(kb, label, 'J', i * 1000 + BATCH_REL + k);
 		}
 	}
-	snprintf(text, sizeof(text), "Какую прошивку залить в %s (%s)?\n💾 из памяти, 📥 из релиза", name, info);
+	snprintf(text, sizeof(text), "Какую прошивку залить в %s (%s)?\n\n💾 из памяти, 📥 из релиза", name, info);
 	show(s_cb_msg, text, row(kb, "⬅️ Назад", 'j', 0));
 }
 
@@ -572,7 +572,7 @@ static void do_log(void)
 		return;
 	}
 	/* Предел Telegram - 4096 знаков. Байтов не меньше, чем знаков: считаем по ним. */
-	n += snprintf(text + n, sizeof(text) - n, "\n📡 Что стоит на узлах\n");
+	n += snprintf(text + n, sizeof(text) - n, "\n📡 Что стоит на узлах\n\n");
 	for (int i = 0; i < jrn_count() && n < 1900; i++) {
 		const jrn_t *j = jrn_get(i);
 
@@ -587,9 +587,9 @@ static void do_log(void)
 		old += other;
 	}
 	if (old) {
-		n += snprintf(text + n, sizeof(text) - n, "🆕 в последнем релизе другая сборка\n");
+		n += snprintf(text + n, sizeof(text) - n, "\n🆕 в последнем релизе другая сборка\n");
 	}
-	n += snprintf(text + n, sizeof(text) - n, "\n🕘 Последние прошивки\n");
+	n += snprintf(text + n, sizeof(text) - n, "\n🕘 Последние прошивки\n\n");
 	for (int i = 0; i < jrn_count() && i < 10 && n < 3500; i++) {
 		const jrn_t *j = jrn_get(i);
 
