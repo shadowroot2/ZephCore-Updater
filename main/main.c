@@ -15,6 +15,7 @@
 #include "portal.h"
 #include "release.h"
 #include "nodes.h"
+#include "outbox.h"
 #include "tg.h"
 #include "web.h"
 
@@ -163,6 +164,7 @@ static void do_scan(void)
 			 : "Какой узел обновить?");
 	if (nodes_count() > 1) {
 		kb = row(kb, "📋 Прошить несколько…", 'Q', 0);
+		kb = row(kb, "🚀 Прошить все…", 'a', 0);
 	}
 	kb = row(kb, "🔄 Искать снова", 's', 0);
 	show(msg, text, kb);
@@ -353,6 +355,26 @@ static void send_result(const char *text)
 		}
 		vTaskDelay(pdMS_TO_TICKS(5000));
 	}
+	outbox_add(text); /* пришлём, когда вернётся связь */
+}
+
+/* Итоги, которые не дошли. Зовём, когда Telegram только что ответил. */
+static void send_outbox(bool back)
+{
+	static char text[3600];
+	static int tries;
+
+	tries = back ? 0 : tries;
+	if (!outbox_any() || !op_try(OP_SYS, 0)) {
+		return; /* идёт работа с веб-страницы: пришлём после неё */
+	}
+	snprintf(text, sizeof(text), "📨 Связи не было, присылаю итог:\n\n%s", outbox_text());
+	/* Опрос проходит, а сообщение нет: Telegram его не берёт, не повторяем вечно. */
+	if (tg_send(text, row(NULL, "🔍 Поиск устройств", 's', 0)) || ++tries >= 5) {
+		tries = 0;
+		outbox_clear();
+	}
+	op_end();
 }
 
 static void do_flash(int i)
@@ -386,7 +408,7 @@ static void do_leave(int i)
 
 /* ---------- Очередь ---------- */
 
-static bool s_q_on[MAX_DEV];
+static bool s_q_on[MAX_DEV], s_q_all; /* s_q_all - начали с «Прошить все» */
 static int s_q_src[MAX_DEV];
 
 static void show_queue(int msg)
@@ -394,8 +416,9 @@ static void show_queue(int msg)
 	static char text[4096];
 	char name[64], info[128], label[128];
 	cJSON *kb = NULL;
-	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "📋 Прошить несколько узлов\nЗалью по одному. "
-				 "При первой ошибке остановлюсь, остальные не трону.\n");
+	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "%s\nЗалью по одному. "
+				 "При первой ошибке остановлюсь, остальные не трону.\n",
+				 s_q_all ? "🚀 Прошить все узлы" : "📋 Прошить несколько узлов");
 
 	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 600; i++) {
 		const int src = s_q_src[i];
@@ -421,6 +444,10 @@ static void show_queue(int msg)
 		learn += s_q_on[i] && src == BATCH_LEARN;
 	}
 	snprintf(text + n, sizeof(text) - n, "\n⚠️ Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.");
+	if (s_q_all && learn) {
+		n = strlen(text);
+		snprintf(text + n, sizeof(text) - n, "\n\n📱 Среди компаньонов могут быть соседские: лишние сними.");
+	}
 	if (learn) { /* сначала платы: файл узлу подбираем по ней */
 		snprintf(label, sizeof(label), "🔗 Дальше: узнать платы (%d)", learn);
 		kb = row(kb, label, 'v', 0);
@@ -431,7 +458,7 @@ static void show_queue(int msg)
 	show(msg, text, row(kb, "Отмена", 'n', 0));
 }
 
-static void do_queue(void)
+static void do_queue(bool all)
 {
 	int msg = 0;
 
@@ -441,10 +468,12 @@ static void do_queue(void)
 	}
 	core_touch();
 	s_sel = -1;
+	s_q_all = all;
 	for (int i = 0; i < MAX_DEV; i++) {
 		s_q_src[i] = i < nodes_count() ? batch_default(i) : BATCH_NONE;
-		/* Компаньоны работают, и среди них бывают соседские: их отмечает только человек. */
-		s_q_on[i] = s_q_src[i] >= 0 && node_ready(node_get(i)) && !batch_has(i, s_q_src[i]);
+		/* Компаньоны работают, и среди них бывают соседские: без «Прошить все» их отмечает человек. */
+		s_q_on[i] = s_q_src[i] >= 0 ? (all || node_ready(node_get(i))) && !batch_has(i, s_q_src[i])
+					    : all && s_q_src[i] == BATCH_LEARN;
 	}
 	show_queue(msg);
 }
@@ -464,7 +493,7 @@ static void learn_queue(void)
 	for (int i = 0; i < nodes_count(); i++) {
 		if (mask & 1u << i) {
 			s_q_src[i] = batch_default(i);
-			s_q_on[i] = s_q_src[i] >= 0;
+			s_q_on[i] = s_q_src[i] >= 0 && !(s_q_all && batch_has(i, s_q_src[i]));
 		}
 	}
 	if (err) {
@@ -530,11 +559,11 @@ static bool on_queue_button(char act, int i)
 {
 	const int node = act == 'J' ? i / 1000 : i;
 
-	if (!strchr("QqhJjYv", act)) {
+	if (!strchr("QaqhJjYv", act)) {
 		return false;
 	}
-	if (act == 'Q') {
-		do_queue();
+	if (act == 'Q' || act == 'a') {
+		do_queue(act == 'a');
 	} else if (act == 'j') {
 		show_queue(s_cb_msg);
 	} else if (act == 'Y') {
@@ -1492,6 +1521,8 @@ static void bot_task(void *arg)
 			vTaskDelay(pdMS_TO_TICKS(5000));
 			continue;
 		}
+		const bool back = offline;
+
 		if (offline) {
 			offline = false;
 			tg_set_online(true);
@@ -1517,6 +1548,7 @@ static void bot_task(void *arg)
 			tg_send(hi, row(NULL, "🔍 Поиск устройств", 's', 0));
 			set_commands();
 		}
+		send_outbox(back);
 		cJSON *u = cJSON_DetachItemFromArray(res, 0);
 
 		cJSON_Delete(root);

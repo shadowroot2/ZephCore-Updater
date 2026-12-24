@@ -26,6 +26,7 @@
 #include "lib.h"
 #include "mdns.h"
 #include "nodes.h"
+#include "outbox.h"
 #include "portal.h"
 #include "release.h"
 #include "tg.h"
@@ -106,8 +107,9 @@ static void on_lib(const char *text)
 	report(text);
 }
 
-/* Итог после WiFi OTA: домашняя сеть и Telegram возвращаются не сразу. */
-static void report_result(void)
+/* Итог после WiFi OTA: домашняя сеть и Telegram возвращаются не сразу.
+ * keep: не дошёл - бот пришлёт, когда вернётся связь. */
+static void report_result(bool keep)
 {
 	static op_status_t st;
 
@@ -120,6 +122,12 @@ static void report_result(void)
 			break;
 		}
 		vTaskDelay(pdMS_TO_TICKS(5000));
+	}
+	if (keep && !s_msg && cfg()->tg) {
+		static char b[1700];
+
+		snprintf(b, sizeof(b), "%s\n\n%s", s_from, st.res);
+		outbox_add(b);
 	}
 }
 
@@ -148,7 +156,7 @@ static void job_task(void *arg)
 	static char out[1536];
 	char name[64], info[128];
 	const fw_info_t *fw = fw_store_get();
-	bool restart = false, quiet = false, wipe_flash = false;
+	bool restart = false, quiet = false, wipe_flash = false, keep = false;
 
 	s_msg = 0;
 	if (strcmp(s_job.act, "scan") == 0) {
@@ -202,8 +210,10 @@ static void job_task(void *arg)
 	} else if (strcmp(s_job.act, "auto") == 0) {
 		report("🔍 Автопрошивка: ищу узел…");
 		lib_auto(on_progress, on_lib, out, sizeof(out));
+		keep = true;
 	} else if (strcmp(s_job.act, "batch") == 0) {
 		batch_run(on_progress, on_lib, out, sizeof(out));
+		keep = true;
 	} else if (strcmp(s_job.act, "learn") == 0) {
 		nodes_learn(node_mask(s_job.text));
 		quiet = true;
@@ -263,10 +273,11 @@ static void job_task(void *arg)
 		} else {
 			node_leave(s_job.i, on_progress, out, sizeof(out));
 		}
+		keep = true;
 	}
 	core_touch();
 	if (!quiet) {
-		report_result();
+		report_result(keep);
 	}
 	ESP_LOGI(TAG, "%s: готово, запас стека %u", s_job.act,
 		 (unsigned)uxTaskGetStackHighWaterMark(NULL));

@@ -17,6 +17,7 @@
 #include "freertos/task.h"
 #include "fw_store.h"
 #include "jrn.h"
+#include "outbox.h"
 #include "led.h"
 #include "nodes.h"
 #include "release.h"
@@ -134,6 +135,7 @@ void lib_init(void)
 	}
 	unlink(TMP);
 	jrn_load();
+	outbox_load();
 	refresh();
 	ESP_LOGI(TAG, "прошивок: %d, свободно %u КБ", s_n, (unsigned)(s_free / 1024));
 }
@@ -279,7 +281,8 @@ const char *lib_wipe(void)
 	}
 	s_ok = false;
 	s_n = 0;
-	jrn_load(); /* файла больше нет: журнал в памяти тоже опустеет */
+	jrn_load(); /* файлов больше нет: журнал и итоги в памяти тоже опустеют */
+	outbox_load();
 	led_set(LED_FLASH);
 	for (uint32_t off = 0; off < p->size; off += step) {
 		op_status(off / (p->size / 100), "🧹 Стираю всё, не выключай плату…");

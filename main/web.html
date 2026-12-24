@@ -37,7 +37,7 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,q={},log=null,logRev=null,logOpen=false;
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
@@ -88,8 +88,9 @@ function choices(x){
   if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label})});
   return c}
 function queue(a,n){
-  const c=card('📋 Прошить несколько узлов'),go=el('button','go');
+  const c=card(all?'🚀 Прошить все узлы':'📋 Прошить несколько узлов'),go=el('button','go');
   c.append(el('p','mut','Залью по одному. При первой ошибке остановлюсь, остальные не трону. Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.'));
+  if(all&&n.some(x=>!x.ready))c.append(el('p','mut','📱 Среди компаньонов могут быть соседские: лишние сними.'));
   if(!S.local&&!S.rel)c.append(el('button','','📥 Добавить файлы релиза',()=>act('release')));
   const picked=()=>n.map((x,i)=>({x,i,f:x.usable&&q[i]&&q[i].on?choices(x).find(f=>f.file===q[i].file):null})).filter(p=>p.f);
   /* Компаньоны без платы: сначала узнать её, потом выбирать файл. */
@@ -102,8 +103,8 @@ function queue(a,n){
       b.checked=q[i].on;b.onchange=()=>{q[i]={file:'',on:b.checked,want:b.checked};count()};
       l.append(b,el('span','',x.dot+' '+x.name));d.append(l,el('small','','📱 Компаньон, плату узнаю после отметки'));c.append(d);return}
     const list=choices(x);
-    /* Компаньоны работают, и среди них бывают соседские: отмечает их только человек. */
-    if(!q[i]||!q[i].touched)q[i]={file:x.plan,on:!!x.plan&&(x.ready?!x.has:!!(q[i]&&q[i].want)),want:q[i]&&q[i].want};
+    /* Компаньоны работают, и среди них бывают соседские: без «Прошить все» отмечает их человек. */
+    if(!q[i]||!q[i].touched)q[i]={file:x.plan,on:!!x.plan&&(x.ready?!x.has:!!(q[i]&&q[i].want)&&!(all&&x.has)),want:q[i]&&q[i].want};
     if(!list.some(f=>f.file===q[i].file)){q[i].file='';q[i].on=false}
     b.checked=q[i].on;b.disabled=!q[i].file;
     b.onchange=()=>{q[i].on=b.checked;q[i].touched=true;count()};
@@ -143,7 +144,7 @@ function draw(){
   const p=up!=null?up:S.pct;if(p>=0)$('bar').value=p;else $('bar').removeAttribute('value');
   if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
   $('stop').hidden=!(S.busy&&S.batch);
-  const key=JSON.stringify([many,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
+  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
   if(!busy&&S.res&&S.resId!==seen){
@@ -168,7 +169,8 @@ function draw(){
   if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Поиск устройств».'));
   else if(!n[n.length-1].ready)s.append(el('p','mut','К компаньону подключусь по Bluetooth с PIN из настроек, телефон от него отключи. Репитеру сначала отправь start ota.'));
   if(n.length<2)many=false;
-  if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;sel=-1;q={};draw()}));
+  if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;all=false;sel=-1;q={};draw()}),
+    el('button','','🚀 Прошить все',()=>{many=all=true;sel=-1;q={};n.forEach((x,i)=>{q[i]={file:'',on:true,want:true}});draw()}));
   s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Поиск устройств',()=>act('scan')));a.append(s);
   if(many)queue(a,n);
   const x=many?null:n[sel];
