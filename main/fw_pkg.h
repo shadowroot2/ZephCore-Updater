@@ -39,6 +39,7 @@ void fw_name_label(const char *name, char *out, size_t len);
 const char *fw_dfu_model(const char *dfu_name);
 /* То же по одному имени файла, до скачивания. Незнакомый загрузчик - false. */
 bool fw_name_fits_dfu(const char *name, const char *dfu_name);
+#define FW_MAMA "M3-MAMA" /* профиль ThinkNode M3, файлы с "-mama" в имени */
 /* Плату назвала сама прошивка: "T1000-E" -> "t1000_e"; NULL, если это не наша nRF52. */
 const char *fw_nrf_board(const char *board_name);
 bool fw_esp_board(const char *board_name);

@@ -71,8 +71,14 @@ static int prefer_lib(int k)
 	return net_local() ? BATCH_NONE : BATCH_REL + k;
 }
 
-/* Компаньону сами предлагаем только компаньона. */
-static bool role_ok(const target_t *t, const char *file) { return !t->comp || strstr(file, "-companion"); }
+/* Компаньону сами предлагаем только компаньона, а профилю MAMA - только MAMA. Остальное вручную. */
+static bool role_ok(const target_t *t, const char *file)
+{
+	if (t->board[0] && (strcmp(t->board, FW_MAMA) == 0) != (strstr(file, "-mama") != NULL)) {
+		return false;
+	}
+	return !t->comp || strstr(file, "-companion");
+}
 
 int batch_default(int node)
 {

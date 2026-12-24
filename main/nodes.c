@@ -470,6 +470,9 @@ static const char *enter_ota(target_t *t, bool *touched)
 	const char *err = ble_comp_start_ota(&t->ble, cfg()->ble_pin, t->board, &dfu, touched);
 
 	if (err) {
+		if (!*touched) {
+			t->board[0] = 0; /* сборку могли сменить без нас: при выборе узла спросим плату снова */
+		}
 		return err;
 	}
 	t->ble = dfu;
@@ -523,6 +526,9 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 			led_set(LED_SCAN);
 			not_started = ble_dfu_came_back(&t.ble);
 		}
+	}
+	if (!err) {
+		s_dev[i].board[0] = 0; /* новая сборка может назвать плату иначе (M3 и M3-MAMA) */
 	}
 	utf8_clean(node);
 	journal(&t, node, err ? err : not_started ? "записано, но не запустилось" : NULL);

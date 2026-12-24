@@ -1049,7 +1049,7 @@ static void on_text(const char *t)
 			web_address(web, sizeof(web));
 		}
 		snprintf(text, sizeof(text),
-			 "📡 Обновлятор ZephCore\nby Shadow\n\n"
+			 "📡 Обновлятор ZephCore\nby ShadoW\n\n"
 			 "Обновляю узлы ZephCore по воздуху\n\n"
 			 "Как обновить узел:\n"
 			 "1️⃣ Репитеру отправь start ota, компаньон просто отключи от телефона\n"

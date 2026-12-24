@@ -39,6 +39,7 @@ static const struct { const char *board, *name; } NRF_NAMES[] = {
 	{ "t1000_e", "T1000-E" },
 	{ "thinknode_m1", "ThinkNode M1" },
 	{ "thinknode_m3", "ThinkNode M3" },
+	{ "thinknode_m3", FW_MAMA }, /* та же плата, mama.conf */
 	{ "thinknode_m6", "ThinkNode M6" },
 	{ "thinknode_m8", "ThinkNode M8" },
 	{ "wio_tracker_l1_1w", "Wio Tracker L1 Pro 1W" },

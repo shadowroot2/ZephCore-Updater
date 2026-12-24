@@ -121,6 +121,15 @@ int main(void)
 	strcpy(dev[1].board, "T1000-E");
 	unlink(JRN_PATH); jrn_load();
 	assert(batch_default(1) == 2);
+	/* MAMA и обычная M3 друг друга сами не заменяют. */
+	reset();
+	L("thinknode_m3-companion-OTA-1.zip", 1, true);
+	strcpy(dev[1].board, "M3-MAMA");
+	assert(batch_default(1) == BATCH_ASK && !batch_parse("1:0"));
+	L("thinknode_m3-companion-mama-OTA-1.zip", 2, false);
+	assert(batch_default(1) == 1);
+	strcpy(dev[1].board, "ThinkNode M3");
+	assert(batch_default(1) == 0);
 	node(1, "4631_DFU", true);
 
 	/* Три узла, скачивание сдвигает номера памяти, одинаковый файл читаем один раз. */

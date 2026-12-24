@@ -28,6 +28,9 @@ int main(int argc, char **argv)
 	assert(!fw_name_fits_board("wio_tracker_l1-companion-OTA-1.zip", "Wio Tracker L1 Pro 1W"));
 	assert(!fw_name_fits_board("xiao_nrf52840-companion-OTA-1.zip", "XIAO nRF54L15"));
 	assert(!fw_name_fits_board("t1000_e-companion-1.zip", "T1000-E") && !fw_nrf_board("") && !fw_nrf_board("Heltec V3"));
+	assert(fw_name_fits_board("thinknode_m3-companion-mama-OTA-1.zip", "M3-MAMA"));
+	assert(fw_name_fits_board("thinknode_m3-companion-OTA-1.zip", "M3-MAMA"));
+	assert(!fw_name_fits_board("thinknode_m1-companion-OTA-1.zip", "M3-MAMA"));
 	assert(fw_esp_board("Heltec V3") && !fw_esp_board("T1000-E"));
 	assert(fw_dfu_conflict("rak4631", "XIAO_DFU") && !fw_dfu_conflict("rak4631", "4631_DFU"));
 	assert(!fw_dfu_conflict("rak4631", "AdaDFU") && !fw_dfu_conflict("gat562_30s", "4631_DFU"));
