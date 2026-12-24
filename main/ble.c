@@ -47,8 +47,9 @@ typedef struct { uint8_t len, d[180]; } frame_t; /* кадр компаньон�
 enum { CMD_DEVICE_QUERY = 0x16, CMD_RUN_CLI = 0x42, PKT_ERROR = 0x01, PKT_DEVICE_INFO = 0x0D,
        PKT_CLI_REPLY = 0x1D, PROTO_CLI = 14 };
 
-static SemaphoreHandle_t s_sync, s_op, s_upd;
+static SemaphoreHandle_t s_sync, s_op, s_upd, s_enc;
 static QueueHandle_t s_notes, s_frames;
+#define SEC_WAIT (-1) /* сопряжение ещё не закончилось */
 static volatile int s_sec_rc, s_reason; /* чем кончилось сопряжение и почему оборвалась связь */
 static uint32_t s_pin;
 static uint16_t s_nus_rx, s_nus_tx;
@@ -85,6 +86,7 @@ void ble_init(void)
 	s_sync = xSemaphoreCreateBinary();
 	s_op = xSemaphoreCreateBinary();
 	s_upd = xSemaphoreCreateBinary();
+	s_enc = xSemaphoreCreateBinary();
 	s_notes = xQueueCreate(16, sizeof(note_t));
 	s_frames = xQueueCreate(6, sizeof(frame_t));
 	esp_log_level_set("NimBLE", ESP_LOG_WARN); /* иначе в логе каждый пакет */
@@ -237,6 +239,7 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
 			xQueueSend(s_frames, &f, 0);
 		}
 		op_done(BLE_HS_ENOTCONN);
+		xSemaphoreGive(s_enc);
 		break;
 	case BLE_GAP_EVENT_CONN_UPDATE:
 		/* Свой семафор: узел может менять параметры и сам, в любой момент. */
@@ -252,8 +255,9 @@ static int conn_event(struct ble_gap_event *ev, void *arg)
 		}
 		break;
 	case BLE_GAP_EVENT_ENC_CHANGE:
+		/* Свой семафор: защиту может начать и сам узел, посреди другой операции. */
 		s_sec_rc = ev->enc_change.status;
-		op_done(ev->enc_change.status);
+		xSemaphoreGive(s_enc);
 		break;
 	case BLE_GAP_EVENT_NOTIFY_RX:
 		if (s_nus_tx && ev->notify_rx.attr_handle == s_nus_tx) {
@@ -462,6 +466,9 @@ static const char *link_connect(const ble_dev_t *dev)
 	/* Связь нередко рвётся сразу после соединения (0x3e). NimBLE умеет переподключаться сам, но
 	 * молча, и мы остались бы со старым номером соединения: это выключено, повторяем здесь. */
 	for (int i = 0; i < 4; i++) {
+		s_reason = 0;
+		s_sec_rc = SEC_WAIT;
+		xSemaphoreTake(s_enc, 0);
 		int rc = OP(ble_gap_connect(s_own_addr, &a, 15000, &cp, conn_event, NULL), 18000);
 
 		if (rc != 0) {
@@ -748,6 +755,38 @@ static const char *pair_error(int rc, bool *again)
 	return text;
 }
 
+/* Дождаться защищённой связи. Знакомый узел (Zephyr, BT_GATT_AUTO_SEC_REQ) просит о ней сам сразу
+ * после соединения, и NimBLE начинает без нас: тогда только ждём. */
+static int secure(void)
+{
+	/* Вход по ключу занимает доли секунды. Второй запрос поверх начатого NimBLE не просто отклонит,
+	 * а удалит начатый (ble_sm_enc_initiate), поэтому сначала даём узлу начать самому. */
+	if (s_sec_rc == SEC_WAIT) {
+		xSemaphoreTake(s_enc, pdMS_TO_TICKS(1500));
+	}
+	if (s_sec_rc == SEC_WAIT) {
+		int rc = s_connected ? ble_gap_security_initiate(s_conn) : BLE_HS_ENOTCONN;
+
+		if (rc != 0 && rc != BLE_HS_EALREADY) {
+			return rc;
+		}
+	}
+	TickType_t end = xTaskGetTickCount() + pdMS_TO_TICKS(30000);
+
+	while (s_sec_rc == SEC_WAIT) {
+		int32_t left = (int32_t)(end - xTaskGetTickCount());
+
+		if (!s_connected) {
+			return BLE_HS_ENOTCONN;
+		}
+		if (left <= 0) {
+			return BLE_HS_ETIMEOUT;
+		}
+		xSemaphoreTake(s_enc, left);
+	}
+	return s_sec_rc;
+}
+
 static const char *comp_try(const ble_dev_t *dev, uint32_t pin, bool *again)
 {
 	const uint8_t on[2] = { 1, 0 };
@@ -755,20 +794,16 @@ static const char *comp_try(const ble_dev_t *dev, uint32_t pin, bool *again)
 	struct ble_gap_conn_desc d = { 0 };
 
 	*again = true;
-	s_reason = 0;
+	s_pin = pin; /* до соединения: узел может начать сопряжение раньше нас */
 	const char *err = link_connect(dev);
 
 	if (err) {
 		return "Не смог подключиться к узлу. Отключи его от телефона и подойди ближе";
 	}
-	s_pin = pin;
-	s_sec_rc = -1;
-	/* Связь нередко рвётся сразу после соединения, тогда ждать сопряжения незачем. */
-	int rc = s_connected ? OP(ble_gap_security_initiate(s_conn), 30000) : BLE_HS_ENOTCONN;
+	int rc = secure();
 
-	/* Следом за отказом узел рвёт связь: настоящая причина в s_sec_rc. */
-	rc = s_sec_rc > 0 ? s_sec_rc : rc;
 	if (rc != 0) {
+		vTaskDelay(pdMS_TO_TICKS(300)); /* следом за отказом узел рвёт связь: дождёмся причины */
 		link_close();
 		ESP_LOGW(TAG, "%s: 0x%x, причина обрыва 0x%x", key ? "вход по ключу" : "сопряжение", rc, s_reason);
 		err = pair_error(rc, again);
