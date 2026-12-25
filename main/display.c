@@ -34,6 +34,7 @@ void display_init(void) {}
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_rom_crc.h"
+#include "esp_system.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/idf_additions.h"
@@ -59,6 +60,7 @@ void display_init(void) {}
 #define BRIGHT_US (60 * 1000000LL) /* аккумулятор маленький, 250 мА·ч: потом приглушаем */
 
 static const char *TAG = "display";
+#define NET_LOST_US (15 * 1000000LL) /* обрыв короче - не повод для мелодии */
 static i2c_master_dev_handle_t s_pm1;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
@@ -111,6 +113,10 @@ static esp_err_t power_on(void)
 	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x03, 0), TAG, "PM1");    /* GPIO0 - вход: идёт ли зарядка */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0x01, 0), TAG, "PM1");
+	/* Двойное нажатие кнопки питания PM1 не выполняет сам, а сообщает о нём, см. power_key() */
+	if (pm1_write(0x42, 0x00) != ESP_OK || pm1_bits(0x45, 0x04, 0) != ESP_OK || pm1_bits(0x4A, 0, 0x01) != ESP_OK) {
+		ESP_LOGW(TAG, "кнопка питания выключит без мелодии");
+	}
 	sound_init(bus, s_pm1);
 	err = pm1_bits(0x11, 0, 0x04);                               /* включить */
 	if (cfg()->sound) {
@@ -155,7 +161,7 @@ static esp_err_t panel_init(void)
 		.on_color_trans_done = on_sent, .lcd_cmd_bits = 8, .lcd_param_bits = 8,
 	};
 	esp_lcd_panel_dev_config_t pc = {
-		.reset_gpio_num = PIN_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
+		.reset_gpio_num = PIN_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_RGB,
 		.bits_per_pixel = 16,
 	};
 	esp_lcd_panel_io_handle_t h;
@@ -291,18 +297,22 @@ static void read_state(ui_t *u)
 	u->qr[0] = 0;
 	u->result = busy ? UI_NONE : led == LED_OK ? UI_OK : led == LED_ERROR ? UI_ERROR : UI_NONE;
 	if (busy) {
-		strlcpy(u->text, st.text, sizeof(u->text));
+		ui_short(u->text, sizeof(u->text), st.text, false);
 		u->pct = st.pct;
 	} else if (u->result == UI_NONE) {
 		seen = st.res_id;
 	} else if (seen != st.res_id) { /* итог именно этого дела, а не прошлого */
-		strlcpy(u->text, st.res, sizeof(u->text));
+		ui_short(u->text, sizeof(u->text), st.res, true);
 		utf8_clean_text(u->text); /* могли разрезать букву пополам */
 	}
 
 	bool ok;
 
-	if (!busy && menu_result(&ok, u->text, sizeof(u->text))) {
+	static char res[512];
+
+	if (!busy && menu_result(&ok, res, sizeof(res))) {
+		ui_short(u->text, sizeof(u->text), res, true);
+		utf8_clean_text(u->text);
 		u->result = ok ? UI_OK : UI_ERROR;
 	} else if (u->menu) { /* в меню итог уже видели */
 		u->result = UI_NONE;
@@ -371,6 +381,67 @@ static void signal_end(void)
 	}
 }
 
+/* Роутер дал адрес. Молчим после короткого обрыва и после точки узла: там своя мелодия - итог заливки. */
+static void signal_net(ui_mode_t mode)
+{
+	static bool up, node;
+	static int64_t seen = -NET_LOST_US;
+	const int64_t t = esp_timer_get_time();
+
+	if (mode != UI_ROUTER) {
+		up = false;
+		node |= mode == UI_NODE;
+		return;
+	}
+	if (!up && !node && t - seen > NET_LOST_US && cfg()->sound) {
+		ESP_LOGI(TAG, "сеть есть, играю");
+		sound_play(SND_NET);
+	}
+	up = true;
+	node = false;
+	seen = t;
+}
+
+/* Два нажатия кнопки питания: прощаемся и выключаемся, но дело не обрываем. Одно нажатие - сброс,
+ * его PM1 по-прежнему делает сам: поможет, если прошивка зависла. */
+static void power_key(ui_t *u)
+{
+	static int64_t denied;
+	const int64_t t = esp_timer_get_time();
+	uint8_t ev;
+
+	u->denied = denied && t - denied < 3 * 1000000LL;
+	/* Первые секунды замка дел ещё нет; нажатие PM1 запомнит. */
+	if (t < 5 * 1000000LL || pm1_read(0x42, &ev, 1) != ESP_OK || !(ev & 0x04)) {
+		return;
+	}
+	pm1_write(0x42, 0x00);
+	if (!op_try(OP_SYS, 0)) { /* замок не отпускаем: выключаемся */
+		ESP_LOGW(TAG, "идёт дело, не выключаюсь");
+		denied = t;
+		u->denied = true;
+		return;
+	}
+	ESP_LOGI(TAG, "выключаюсь");
+	u->leaving = true;
+	ui_render(u, s_frame);
+	push();
+	backlight(BL_MAX * menu_bright() / 100);
+	if (cfg()->sound) {
+		sound_off();
+	} else {
+		vTaskDelay(pdMS_TO_TICKS(1000)); /* успеть прочитать */
+	}
+	backlight(0);
+	pm1_bits(0x4A, 0x01, 0);
+	pm1_write(0x3C, 0x00); /* таймер PM1 не должен включить нас обратно */
+	vTaskDelay(pdMS_TO_TICKS(120)); /* пауза перед командой - из драйвера M5PM1 */
+	pm1_write(0x0C, 0xA1);
+	vTaskDelay(pdMS_TO_TICKS(3000));
+	ESP_LOGE(TAG, "PM1 не выключил питание"); /* дальше двойное нажатие он выполнит сам */
+	esp_restart();
+}
+
 static void display_task(void *arg)
 {
 	static ui_t now, last;
@@ -397,6 +468,7 @@ static void display_task(void *arg)
 			backlight(0);
 			esp_lcd_panel_disp_on_off(s_panel, false);
 			pm1_bits(0x11, 0x0C, 0); /* питание экрана и усилителя */
+			pm1_bits(0x4A, 0x01, 0); /* пока спим, выключает сам PM1 */
 			xSemaphoreGive(s_dark);
 			vTaskSuspend(NULL);
 		}
@@ -405,6 +477,8 @@ static void display_task(void *arg)
 		now.menu = menu_lock(now.tick);
 		menu_unlock();
 		read_state(&now);
+		signal_net(now.mode);
+		power_key(&now);
 		/* Заряд меняется сам по себе, экран из-за него не будим. */
 		last.batt = now.batt;
 		last.usb = now.usb;

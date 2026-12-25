@@ -20,6 +20,12 @@
 #define VIOLET RGB(125, 50, 190)
 #define BLUE   RGB(30, 80, 210)
 #define RED    RGB(200, 30, 30)
+/* Меню: почти чёрный фон и синий блок с белым текстом, как кнопка "Set Up Your Device". */
+#define MC_BG    RGB(0x0A, 0x0A, 0x0F)
+#define MC_BLUE  RGB(0x25, 0x39, 0x85)
+#define MC_LINE  RGB(0x1E, 0x1E, 0x2D)
+#define MC_TEXT  RGB(0xBE, 0xC4, 0xDA)
+#define MC_HINT  RGB(0x70, 0x7E, 0xAF)
 
 #define COLS (UI_W / FONT_W)
 #define BAR  26
@@ -359,14 +365,15 @@ static void menu(const ui_t *u)
 	if (m->n > 1) {
 		snprintf(b, sizeof(b), "%d/%d", m->sel + 1, m->n);
 	}
-	fill(0, 0, UI_W, BAR, BLUE);
-	text(4, 3, m->title, COLS - 1 - (int)strlen(b), WHITE);
-	text(UI_W - 4 - (int)strlen(b) * FONT_W, 3, b, 8, WHITE);
+	fill(0, 0, UI_W, UI_H, MC_BG);
+	fill(0, BAR - 2, UI_W, 1, MC_LINE);
+	text(4, 2, m->title, COLS - 1 - (int)strlen(b), WHITE);
+	text(UI_W - 4 - (int)strlen(b) * FONT_W, 2, b, 8, MC_HINT);
 
 	if (m->note[0]) { /* пунктам оставляем хотя бы две строки, если их столько есть */
 		const int max = 4 - (m->n > 1 ? 2 : m->n);
 
-		wrap(0, max, m->note, GREY);
+		wrap(0, max, m->note, MC_TEXT);
 		row = s_rows;
 	}
 	const int rows = 4 - row, top = m->sel >= rows ? m->sel - rows + 1 : 0;
@@ -376,16 +383,21 @@ static void menu(const ui_t *u)
 		const int x = it->dot ? 14 : 2, max = (UI_W - x) / FONT_W;
 
 		if (i == m->sel) {
-			fill(0, ROW(row) - 1, UI_W, 21, RGB(40, 60, 110));
+			for (int k = 0; k < 21; k++) { /* скруглённые углы */
+				static const uint8_t R[] = { 4, 2, 1, 1 };
+				const int e = k < 21 - 1 - k ? k : 21 - 1 - k, in = e < 4 ? R[e] : 0;
+
+				fill(in, ROW(row) - 1 + k, UI_W - 2 * in, 1, MC_BLUE);
+			}
 			moving(x, ROW(row), it->text, max, u->tick - m->since, WHITE);
 		} else {
-			text(x, ROW(row), it->text, max, GREY);
+			text(x, ROW(row), it->text, max, MC_TEXT);
 		}
 		if (it->dot) {
 			fill(3, ROW(row) + 6, 7, 7, DOT[it->dot]);
 		}
 	}
-	text(15, ROW(4), "1: ↓  2: ↑  держи: ок", 21, RGB(90, 110, 160));
+	text(15, ROW(4), "1: ↓  2: ↑  держи: ок", 21, MC_HINT);
 }
 
 static void version(const ui_t *u)
@@ -417,6 +429,12 @@ void ui_render(const ui_t *u, uint16_t *px)
 	s_px = px;
 	fill(0, 0, UI_W, UI_H, BLACK);
 
+	if (u->leaving) {
+		bar(u, "ВЫКЛЮЧАЮСЬ", DARK);
+		line(1, "Включить: нажми", WHITE);
+		line(2, "кнопку питания", WHITE);
+		return;
+	}
 	if (u->sleeping) {
 		bar(u, "СОН", DARK);
 		line(1, "Нажми синюю кнопку,", WHITE);
@@ -447,7 +465,8 @@ void ui_render(const ui_t *u, uint16_t *px)
 		return;
 	}
 	if (u->busy && u->text[0]) {
-		bar(u, u->stopping ? "ОСТАНОВЛЮСЬ" : JOB[u->job].title, u->stopping ? AMBER : JOB[u->job].color);
+		bar(u, u->denied ? "ЖДИ, РАБОТАЮ" : u->stopping ? "ОСТАНОВЛЮСЬ" : JOB[u->job].title,
+		    u->denied ? RED : u->stopping ? AMBER : JOB[u->job].color);
 		wrap(0, u->found >= 0 ? 2 : 3, u->text, WHITE);
 		if (u->found >= 0) {
 			snprintf(b, sizeof(b), "Найдено: %d", u->found);

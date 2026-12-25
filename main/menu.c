@@ -71,7 +71,7 @@ static uint32_t s_gen;     /* состояние, по которому собр
 static unsigned s_tick;
 
 static bool s_result, s_ok; /* итог на экране */
-static char s_text[256];
+static char s_text[512];
 
 static bool s_wait;         /* ждём конца своего задания */
 static after_t s_after;
@@ -847,6 +847,9 @@ static void go_sleep(void)
 		return; /* замок не отпускаем: пока засыпаем, никто ничего не начнёт */
 	}
 	ESP_LOGI(TAG, "засыпаю");
+	if (cfg()->sound) {
+		sound_off();
+	}
 	display_off();
 	while (gpio_get_level(BOARD_MENU_GPIO) == 0) { /* иначе сразу проснётся */
 		vTaskDelay(pdMS_TO_TICKS(STEP_MS));

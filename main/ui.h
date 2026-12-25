@@ -56,6 +56,8 @@ typedef struct {
 	char qr[UI_QR]; /* не пусто - QR-код сети настройки вместо текста */
 	int found;      /* сколько узлов уже нашли; -1 - не ищем */
 	bool sleeping;  /* экран сейчас погаснет */
+	bool leaving;   /* сейчас выключимся */
+	bool denied;    /* просили выключить, а идёт дело */
 	bool stopping;  /* очередь остановится после этого узла */
 	const ui_menu_t *menu; /* NULL - меню закрыто */
 	int batt;       /* проценты; -1 - неизвестно */
@@ -67,4 +69,6 @@ typedef struct {
 /* px: UI_W * UI_H точек RGB565, старший байт первый, как ждёт экран. */
 /* Строка QR-кода, по которой телефон подключится к WiFi. */
 void ui_wifi_qr(char *out, size_t len, const char *ssid, const char *pass);
+/* Сообщение для чата - коротко, чтобы поместилось на экран: result - итог дела, иначе его ход. */
+void ui_short(char *out, size_t len, const char *text, bool result);
 void ui_render(const ui_t *u, uint16_t *px);

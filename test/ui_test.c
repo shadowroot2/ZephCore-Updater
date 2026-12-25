@@ -1,4 +1,4 @@
-/* cc -Wall -Wextra -fsanitize=address,undefined -I main test/ui_test.c main/ui.c main/qrcodegen.c -o test/ui_test
+/* cc -Wall -Wextra -fsanitize=address,undefined -I main test/ui_test.c main/ui.c main/ui_text.c main/qrcodegen.c main/fw_pkg.c -o test/ui_test
  * test/ui_test [папка] - рисует все экраны, в папку кладёт их картинками PPM */
 #include "ui.h"
 
@@ -164,7 +164,75 @@ int main(int argc, char **argv)
 	shot("63-qr-setup", &u);
 	u = b, u.sleeping = true;
 	shot("65-sleep", &u);
+	u = b, u.leaving = true;
+	shot("66-leaving", &u);
+	u = b, u.busy = true, u.denied = true, u.pct = 12, u.job = UI_FLASH;
+	strcpy(u.text, "Заливаю прошивку");
+	shot("67-denied", &u);
 	u = b, u.outdated = 3;
 	shot("64-outdated", &u);
+	/* Все сообщения о ходе дела помещаются: до 3 строк по 24 знака */
+	static const char *const WORK[] = {
+		"🔍 Ищу узлы рядом, около 10 секунд…", "🔗 Подключаюсь к узлу Репитер балкон на крыше дома и узнаю плату…",
+		"⏳ Обновляю себя…", "⬇️ Скачиваю обновлятор 1.5.1…", "⏳ Подключаюсь к узлу по BLE…",
+		"🔗 Подключаюсь к узлу и перевожу его в OTA, это до полутора минут…",
+		"🕐 Выставляю компаньону часы и отправляю advert…", "⏳ Готово, проверяю, запустился ли узел…",
+		"⏳ Ушёл на точку узла, пару минут меня не будет в сети…", "⏳ Заливаю прошивку…",
+		"↩️ Возвращаю узел без прошивки…", "🔍 Смотрю последний релиз…", "📶 Ищу роутер, около 15 секунд…",
+		"🔍 Проверяю обновления…", "⬆️ Загружаю thinknode_m3-companion-OTA-f2d631bf1.zip…",
+		"⬇️ Скачиваю lilygo_techo-companion-433-OTA-f2d631bf1.zip…", "💾 Достаю из памяти t1000_e-companion-OTA-f2d631bf1.zip…",
+		"🧹 Стираю всё, не выключай плату…", "💾 Сохраняю в память rak4631-repeater-OTA-f2d631bf1.zip…",
+		"🔍 В памяти прошивки нет, смотрю релиз…", "⬇️ Сохраняю релиз, 3 из 8\nxiao_nrf52840-repeater-OTA-f2d631bf1.zip",
+		"🧠 Отвечаю на вопрос в Telegram…",
+	};
+	static const char *const RES[] = {
+		"✅ Залито, компаньон запустился, версия v1.17.1-zephcore.\n\n🕐 Часы выставил, 📡 advert на всю сеть отправил.",
+		"✅ Залито, компаньон запустился.\n\n⚠️ Часы и advert: не вижу узел в эфире",
+		"✅ Очередь: прошито 1 из 1\n\n✅ ShadoW T1000-E\n\nПроверь версии через удалённый CLI.",
+		"❌ Очередь: прошито 1 из 3, остановился на ошибке\n\n✅ Балкон\n❌ ShadoW M8\n⏸ Гараж\n\n❌ PIN не подошёл. Проверь его в узле (get pin) и в настройках обновлятора\n\nУзел не тронут, работает как раньше.\n\n⏸ Эти узлы не тронуты.",
+		"✅ Очередь: прошито 1 из 1\n\n✅ Балкон\n\nПрошиты, но часы и advert не удались:\n⚠️ Балкон: advert отправил, но часы узел не принял",
+		"❌ Не смог подключиться к узлу. Отключи его от телефона и подойди ближе\n\nУзел не тронут, работает как раньше.",
+		"❌ Весь релиз не поместится: нужно 3760 КБ, есть 3000 КБ.\nСохрани нужные файлы по одному или удали лишние.",
+		"✅ Подключился к роутеру",
+	};
+	char t[256], full[300];
+
+	for (int i = 0; i < 2 * (int)(sizeof(WORK) / sizeof(WORK[0])); i++) {
+		const int k = i / 2;
+
+		snprintf(full, sizeof(full), "%s%s", i % 2 ? "📋 Узел 2 из 3: Репитер балкон на крыше дома\n\n" : "", WORK[k]);
+		ui_short(t, sizeof(t), full, false);
+		int rows = 1, cols = 0;
+
+		for (const char *c = t; *c; c++) {
+			cols = *c == '\n' ? 0 : cols + ((*c & 0xC0) != 0x80);
+			rows += *c == '\n';
+			assert(cols <= 27); /* эмодзи с пробелом не рисуются */
+		}
+		assert(rows <= 3);
+		if (i < 2 || k == 5 || k == 15 || k == 20) {
+			printf("%s\n--\n", t);
+		}
+		if (i == 2 || i == 11 || i == 30 || i == 40) {
+			char name[24];
+
+			u = b, u.busy = true, u.job = i < 30 ? UI_WORK : UI_DOWNLOAD, u.pct = i < 30 ? -1 : 40;
+			strcpy(u.text, t);
+			snprintf(name, sizeof(name), "70-work-%02d", i);
+			shot(name, &u);
+		}
+	}
+	for (int i = 0; i < (int)(sizeof(RES) / sizeof(RES[0])); i++) {
+		char name[24];
+
+		u = b, u.result = RES[i][1] == '\x9d' ? UI_ERROR : UI_OK; /* ❌ */
+		ui_short(u.text, sizeof(u.text), RES[i], true);
+		snprintf(name, sizeof(name), "71-result-%d", i);
+		shot(name, &u);
+	}
+	for (size_t n = 1; n < 40; n++) { /* короткий буфер не портит память */
+		ui_short(t, n, RES[3], true);
+		ui_short(t, n, WORK[1], false);
+	}
 	puts("ui: ок");
 }

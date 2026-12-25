@@ -19,12 +19,14 @@
 /* Из 32767. Громче нельзя: на 9000 при батарее 20 % динамик вместе с WiFi просаживал питание, и плата
  * перезагружалась (Brownout). */
 #define LEVEL   2500
+#define CLICK_LEVEL 7000 /* щелчок так короток, что питание не просаживает */
 #define ES8311  0x18
 #define PM1_AMP 0x08 /* GPIO3 микросхемы PM1 включает усилитель */
 
 static const char *TAG = "sound";
 static i2c_master_dev_handle_t s_codec, s_pm1;
 static TaskHandle_t s_task;
+static volatile bool s_off; /* прощальная мелодия доиграла, усилитель выключен */
 
 static esp_err_t set(i2c_master_dev_handle_t d, uint8_t reg, uint8_t v)
 {
@@ -53,35 +55,87 @@ static esp_err_t codec_on(void)
 	return pm1_bits(0x11, 0, PM1_AMP);
 }
 
-static void tone(i2s_chan_handle_t tx, int hz, int ms)
+/* Нота или аккорд до трёх звуков. BRASS - с обертонами, похоже на трубы, BUZZER - на зуммер узла. CLICK - щелчок: удар, который
+ * гаснет за пару миллисекунд. */
+typedef enum { SINE, BRASS, BUZZER, CLICK } timbre_t;
+typedef struct { short hz[3], ms; timbre_t how; } note_t;
+static const note_t NOTES[][4] = {
+	/* Как у узлов MeshCore (src/helpers/ui/buzzer.h): "d=4,o=5,b=160:16c6,16e6,8g6"
+	 * и "d=4,o=5,b=100:8g5,16e5,16c5" */
+	[SND_BOOT] = { { { 1047 }, 93, BUZZER }, { { 1319 }, 93, BUZZER }, { { 1568 }, 187, BUZZER } },
+	[SND_OFF] = { { { 784 }, 300, BUZZER }, { { 659 }, 150, BUZZER }, { { 523 }, 150, BUZZER } },
+	[SND_NET] = { { { 1568 }, 80, BUZZER }, { { 0 }, 30 }, { { 2093 }, 160, BUZZER } },
+	[SND_STEP] = { { { 2600 }, 15, CLICK } },
+	[SND_SELECT] = { { { 1900 }, 15, CLICK }, { { 0 }, 45 }, { { 3000 }, 15, CLICK } },
+	[SND_BACK] = { { { 1300 }, 15, CLICK } },
+	/* "Та-дааа!": короткий ре мажор и длинный соль мажор */
+	[SND_OK] = { { { 587, 740, 880 }, 130, BRASS }, { { 0 }, 45 }, { { 784, 988, 1175 }, 1100, BRASS } },
+	[SND_ERROR] = { { { 440 }, 280 }, { { 330 }, 400 } },
+};
+
+static void click(i2s_chan_handle_t tx, const note_t *note)
 {
-	static int16_t buf[128 * 2];
-	const int total = RATE * ms / 1000, edge = total / 4 < RATE / 40 ? total / 4 : RATE / 40;  /* плавные края: без щелчков */
+	static int16_t buf[RATE * 15 / 1000 * 2];
+	const int n = sizeof(buf) / 4;
+	uint32_t rnd = 1;
 	size_t done;
+
+	for (int at = 0; at < n; at++) {
+		rnd = rnd * 1664525 + 1013904223;
+		const float noise = (float)(int32_t)rnd / 2147483648.0f;
+		const float v = 0.7f * sinf(6.2831853f * note->hz[0] * at / RATE) + 0.3f * noise;
+
+		buf[at * 2] = buf[at * 2 + 1] = (int16_t)(CLICK_LEVEL * expf(-at / (RATE * 0.0018f)) * v);
+	}
+	i2s_channel_write(tx, buf, sizeof(buf), &done, 500);
+}
+
+static void tone(i2s_chan_handle_t tx, const note_t *note)
+{
+	static int16_t buf[128 * 2], wave[256]; /* один период, пик 32767 */
+	const int total = RATE * note->ms / 1000;
+	const int up = total / 4 < RATE / 40 ? total / 4 : RATE / 40;  /* плавные края: без щелчков */
+	const int down = note->ms > 500 ? total * 2 / 3 : up;          /* длинная нота затихает */
+	uint32_t phase[3] = { 0 };
+	float peak = 0;
+	int voices = 0;
+	size_t done;
+
+	for (int pass = 0; pass < 2; pass++) {
+		for (int i = 0; i < 256; i++) {
+			const float a = 6.2831853f * i / 256;
+			const float v = sinf(a) + (note->how == BRASS ? 0.5f * sinf(2 * a) + 0.3f * sinf(3 * a) :
+						    note->how == BUZZER ? sinf(3 * a) / 3 + sinf(5 * a) / 5 : 0);
+
+			if (pass) {
+				wave[i] = (int16_t)(32767 * v / peak);
+			} else if (fabsf(v) > peak) {
+				peak = fabsf(v);
+			}
+		}
+	}
+	for (int v = 0; v < 3; v++) {
+		voices += note->hz[v] != 0;
+	}
+	/* Аккорд при том же пике тише одной ноты, поэтому пик ему можно выше. */
+	const int level = voices > 1 ? LEVEL * 8 / 5 : LEVEL;
 
 	for (int at = 0; at < total;) {
 		int n = 0;
 
 		for (; n < 128 && at < total; n++, at++) {
-			const int e = at < total - at ? at : total - at;
-			const float k = e < edge ? (float)e / edge : 1;
+			const float k = at < up ? (float)at / up : total - at < down ? (float)(total - at) / down : 1;
+			int sum = 0;
 
-			buf[n * 2] = buf[n * 2 + 1] =
-				hz ? (int16_t)(LEVEL * k * sinf(6.2831853f * hz * at / RATE)) : 0;
+			for (int v = 0; v < voices; v++) {
+				sum += wave[phase[v] >> 24];
+				phase[v] += (uint32_t)(((uint64_t)note->hz[v] << 32) / RATE);
+			}
+			buf[n * 2] = buf[n * 2 + 1] = voices ? (int16_t)(sum / voices * k * level / 32767) : 0;
 		}
 		i2s_channel_write(tx, buf, n * 4, &done, 500);
 	}
 }
-
-typedef struct { short hz, ms; } note_t;
-static const note_t NOTES[][4] = {
-	[SND_BOOT] = { { 1175, 90 }, { 1568, 140 } },
-	[SND_STEP] = { { 1800, 25 } },
-	[SND_SELECT] = { { 1400, 30 }, { 2100, 45 } },
-	[SND_BACK] = { { 1200, 35 } },
-	[SND_OK] = { { 880, 130 }, { 1175, 130 }, { 1568, 200 } },
-	[SND_ERROR] = { { 440, 280 }, { 330, 400 } },
-};
 
 /* Кодек и буферы живут, только пока играем: внутренней памяти мало. Но следующего звука немного ждём,
  * иначе щелчки меню запаздывали бы на каждый запуск. */
@@ -104,13 +158,13 @@ static esp_err_t play(uint32_t snd)
 	if (err == ESP_OK && (err = i2s_channel_enable(tx)) == ESP_OK) {
 		err = codec_on(); /* кодеку уже нужен идущий BCLK */
 		if (err == ESP_OK) {
-			tone(tx, 0, 60);
+			tone(tx, &(note_t){ .ms = 60 });
 			do {
 				for (int i = 0; i < 4 && NOTES[snd][i].ms; i++) {
-					tone(tx, NOTES[snd][i].hz, NOTES[snd][i].ms);
+					(NOTES[snd][i].how == CLICK ? click : tone)(tx, &NOTES[snd][i]);
 				}
-				tone(tx, 0, 30);
-			} while (xTaskNotifyWait(0, 0, &snd, pdMS_TO_TICKS(1500)));
+				tone(tx, &(note_t){ .ms = 30 });
+			} while (snd != SND_OFF && xTaskNotifyWait(0, 0, &snd, pdMS_TO_TICKS(1500)));
 		}
 		pm1_bits(0x11, PM1_AMP, 0);
 		set(s_codec, 0x12, 0x02); /* выключить ЦАП и аналоговую часть */
@@ -118,6 +172,7 @@ static esp_err_t play(uint32_t snd)
 		i2s_channel_disable(tx);
 	}
 	i2s_del_channel(tx);
+	s_off = snd == SND_OFF;
 	return err;
 }
 
@@ -127,7 +182,12 @@ static void sound_task(void *arg)
 
 	for (;;) {
 		xTaskNotifyWait(0, 0, &snd, portMAX_DELAY);
-		const esp_err_t err = play(snd);
+		esp_err_t err = play(snd);
+
+		if (err != ESP_OK) { /* сброс мог оборвать обмен с кодеком на полуслове */
+			vTaskDelay(pdMS_TO_TICKS(50));
+			err = play(snd);
+		}
 
 		if (err != ESP_OK) {
 			ESP_LOGW(TAG, "не сыграл: %s", esp_err_to_name(err));
@@ -170,6 +230,16 @@ void sound_play(sound_t s)
 		xTaskNotify(s_task, s, eSetValueWithOverwrite);
 	}
 }
+
+void sound_off(void)
+{
+	s_off = false;
+	sound_play(SND_OFF);
+	for (int i = 0; s_task && !s_off && i < 30; i++) {
+		vTaskDelay(pdMS_TO_TICKS(100));
+	}
+}
 #else
 void sound_play(sound_t s) { (void)s; }
+void sound_off(void) {}
 #endif
