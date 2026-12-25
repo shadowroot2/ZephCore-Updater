@@ -400,14 +400,19 @@ static void menu(const ui_t *u)
 	text(15, ROW(4), "1: ↓  2: ↑  держи: ок", 21, MC_HINT);
 }
 
+/* Справа внизу: своя версия, а если вышла новая - она. */
 static void version(const ui_t *u)
 {
-	char b[24];
+	char b[48];
 
-	snprintf(b, sizeof(b), "v%s", u->ver);
-	const int n = width(b);
+	if (u->fresh[0]) {
+		snprintf(b, sizeof(b), "Обновление: %s", u->fresh);
+	} else {
+		snprintf(b, sizeof(b), "v%s", u->ver);
+	}
+	const int w = width(b), n = w < COLS ? w : COLS - 1;
 
-	text(UI_W - 2 - n * FONT_W, UI_H - FONT_H - 1, b, n, GREY);
+	text(UI_W - 2 - n * FONT_W, UI_H - FONT_H - 1, b, n, u->fresh[0] ? YELLOW : GREY);
 }
 
 void ui_render(const ui_t *u, uint16_t *px)

@@ -171,6 +171,10 @@ int main(int argc, char **argv)
 	shot("67-denied", &u);
 	u = b, u.outdated = 3;
 	shot("64-outdated", &u);
+	strcpy(u.fresh, "1.6.2");
+	shot("68-fresh", &u);
+	u.mode = UI_LOCAL, strcpy(u.fresh, "10.20.30-beta.4");
+	shot("69-fresh-long", &u);
 	/* Все сообщения о ходе дела помещаются: до 3 строк по 24 знака */
 	static const char *const WORK[] = {
 		"🔍 Ищу узлы рядом, около 10 секунд…", "🔗 Подключаюсь к узлу Репитер балкон на крыше дома и узнаю плату…",

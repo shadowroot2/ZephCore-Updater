@@ -177,7 +177,7 @@ static void build_home(void)
 	} else {
 		add(C_SLEEP, 0, 0, "Сон: выключен");
 	}
-	add(C_OPEN, S_SYS, 0, "Обновлятор");
+	add(C_OPEN, S_SYS, self_new()[0] ? UI_DOT_YELLOW : 0, "Обновлятор");
 	add(C_CLOSE, 0, 0, "Закрыть");
 }
 

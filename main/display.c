@@ -18,6 +18,7 @@ void display_init(void) {}
 #include "net.h"
 #include "nodes.h"
 #include "portal.h"
+#include "release.h"
 #include "tg.h"
 #include "ui.h"
 
@@ -303,6 +304,7 @@ static void read_state(ui_t *u)
 		u->job = UI_WORK;
 	}
 	u->outdated = menu_outdated();
+	strlcpy(u->fresh, self_new(), sizeof(u->fresh));
 	u->qr[0] = 0;
 	u->result = busy ? UI_NONE : led == LED_OK ? UI_OK : led == LED_ERROR ? UI_ERROR : UI_NONE;
 	if (busy) {
