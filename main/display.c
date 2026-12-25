@@ -113,8 +113,8 @@ static esp_err_t power_on(void)
 	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x03, 0), TAG, "PM1");    /* GPIO0 - вход: идёт ли зарядка */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0x01, 0), TAG, "PM1");
-	/* Двойное нажатие кнопки питания PM1 не выполняет сам, а сообщает о нём, см. power_key() */
-	if (pm1_write(0x42, 0x00) != ESP_OK || pm1_bits(0x45, 0x04, 0) != ESP_OK || pm1_bits(0x4A, 0, 0x01) != ESP_OK) {
+	/* Двойное нажатие кнопки питания выполняем мы, а не PM1, см. power_key() */
+	if (pm1_bits(0x4A, 0, 0x01) != ESP_OK) {
 		ESP_LOGW(TAG, "кнопка питания выключит без мелодии");
 	}
 	sound_init(bus, s_pm1);
@@ -406,16 +406,21 @@ static void signal_net(ui_mode_t mode)
  * его PM1 по-прежнему делает сам: поможет, если прошивка зависла. */
 static void power_key(ui_t *u)
 {
-	static int64_t denied;
+	static int64_t denied, pressed;
 	const int64_t t = esp_timer_get_time();
-	uint8_t ev;
+	uint8_t key;
 
 	u->denied = denied && t - denied < 3 * 1000000LL;
-	/* Первые секунды замка дел ещё нет; нажатие PM1 запомнит. */
-	if (t < 5 * 1000000LL || pm1_read(0x42, &ev, 1) != ESP_OK || !(ev & 0x04)) {
+	/* Бит 7 - кнопку нажимали с прошлого чтения. О двойном нажатии PM1 должен сообщать в регистре 0x42,
+	 * но на деле молчит, поэтому считаем нажатия сами. Первые секунды замка дел ещё нет. */
+	if (pm1_read(0x48, &key, 1) != ESP_OK || !(key & 0x80) || t < 5 * 1000000LL) {
 		return;
 	}
-	pm1_write(0x42, 0x00);
+	if (!pressed || t - pressed > 700 * 1000) {
+		pressed = t;
+		return;
+	}
+	pressed = 0;
 	if (!op_try(OP_SYS, 0)) { /* замок не отпускаем: выключаемся */
 		ESP_LOGW(TAG, "идёт дело, не выключаюсь");
 		denied = t;
