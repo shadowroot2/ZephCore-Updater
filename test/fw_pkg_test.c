@@ -89,6 +89,8 @@ int main(int argc, char **argv)
 	assert(!fw_name_supported("thinknode_m5-esp32s3-procpu-companion-cb056ec58-update.bin"));
 	assert(!fw_name_supported("rak4631-repeater-cb056ec58.uf2"));
 	assert(fw_self_version("zephcore-updater-1.12.0.bin", l, sizeof(l)) && !strcmp(l, "1.12.0"));
+	/* Сборка для StickS3: обычной плате не предлагаем и не ставим */
+	assert(!fw_self_version("zephcore-updater-sticks3-1.12.0.bin", l, sizeof(l)));
 	assert(!fw_self_version("zephcore-updater.bin", l, sizeof(l)));
 	assert(!fw_self_version("zephcore-updater-1.2.0.bin.sig", l, sizeof(l)));
 	assert(!fw_self_version("rak4631-repeater-OTA-1.zip", l, sizeof(l)));

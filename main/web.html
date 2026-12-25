@@ -68,7 +68,7 @@ function library(a){
   const c=card('💾 Прошивки в памяти');
   if(S.rel){const k=S.relAll.filter(f=>f.have).length;c.append(el('p','mut','Последний релиз: '+S.rel+'\n'+(k<S.relAll.length?'🆕 В памяти файлов из него: '+k+' из '+S.relAll.length:'✅ Весь в памяти')))}
   c.append(el('p','mut',S.libSum));
-  if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
+  if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка '+S.btn+' на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
   S.lib.forEach((f,i)=>{
     const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
     const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
@@ -204,7 +204,7 @@ function draw(){
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
   u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u);
   const w=card('🔧 Настройка');
-  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: светодиод загорится радугой, подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),
+  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),
     el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
     el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}),
     el('button','dim','🧹 Стереть всё',()=>{if(confirm('Стереть ВСЁ: настройки, пароли, ключ Gemini, прошивки в памяти, журнал и подписи узлов? Вернуть их будет нельзя. Плата будет ждать новую настройку рядом с собой.'))act('wipeall')}));a.append(w)}

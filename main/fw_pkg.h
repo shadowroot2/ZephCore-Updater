@@ -4,6 +4,10 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#ifndef FW_SELF_NAME /* для других плат задаёт main/CMakeLists.txt */
+#define FW_SELF_NAME "zephcore-updater"
+#endif
+
 typedef enum { FW_NONE, FW_NRF_ZIP, FW_ESP_BIN, FW_SELF } fw_kind_t;
 typedef enum { BOARD_MATCH, BOARD_MISMATCH, BOARD_UNKNOWN } board_match_t;
 
@@ -25,7 +29,7 @@ typedef struct {
 const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *ctx,
 			 fw_info_t *out);
 
-/* Версия из "zephcore-updater-1.2.0.bin" -> "1.2.0"; false, если имя другое. */
+/* Версия из "zephcore-updater-1.2.0.bin" -> "1.2.0"; false, если имя другое или плата не наша. */
 bool fw_self_version(const char *name, char *out, size_t len);
 /* Новее ли версия a, чем b (числа через точку). */
 bool fw_ver_newer(const char *a, const char *b);

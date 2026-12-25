@@ -99,8 +99,8 @@ const char *fw_store_self_update(void)
 		return "Образ не прошёл проверку";
 	}
 	if (esp_ota_get_partition_description(slot, &desc) != ESP_OK ||
-	    strcmp(desc.project_name, "zephcore-updater") != 0) {
-		return "Это прошивка не обновлятора";
+	    strcmp(desc.project_name, esp_app_get_description()->project_name) != 0) {
+		return "Это прошивка не обновлятора или для другой платы";
 	}
 	return esp_ota_set_boot_partition(slot) == ESP_OK ? NULL : "Не могу выбрать слот";
 }

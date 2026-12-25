@@ -250,6 +250,12 @@ const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *c
 	snprintf(out->board, sizeof(out->board), "%.*s", (int)strcspn(name, "-"), name);
 
 	if (strncmp(name, "zephcore-updater", 16) == 0 && ends_with(name, ".bin")) {
+		static const char STICK[] = "zephcore-updater-sticks3";
+		const size_t n = sizeof(STICK) - 1;
+
+		if ((strncmp(name, STICK, n) == 0) != (strcmp(FW_SELF_NAME, STICK) == 0)) {
+			return "Это прошивка обновлятора для другой платы";
+		}
 		out->kind = FW_SELF; /* сам образ проверит esp_ota_end() */
 		out->img_size = size;
 		return NULL;
@@ -286,7 +292,7 @@ bool fw_self_version(const char *name, char *out, size_t len)
 	unsigned a, b, c;
 	int end = 0;
 
-	if (sscanf(name, "zephcore-updater-%3u.%3u.%3u.bin%n", &a, &b, &c, &end) != 3 || !end ||
+	if (sscanf(name, FW_SELF_NAME "-%3u.%3u.%3u.bin%n", &a, &b, &c, &end) != 3 || !end ||
 	    name[end]) {
 		return false;
 	}

@@ -1,10 +1,12 @@
 build/
+build-*/
 sdkconfig
 sdkconfig.old
 main/secrets.h
 test/fw_pkg_test
 test/batch_test
 test/outbox_test
+test/ui_test
 managed_components/
 .DS_Store
 .env

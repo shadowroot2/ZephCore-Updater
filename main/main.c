@@ -5,8 +5,10 @@
 
 #include "ai.h"
 #include "batch.h"
+#include "board.h"
 #include "ble.h"
 #include "cfg.h"
+#include "display.h"
 #include "fw_store.h"
 #include "jrn.h"
 #include "led.h"
@@ -39,7 +41,7 @@ static bool s_pending; /* свежая версия, ещё не признан�
 #define OTAFIX_URL   "https://github.com/oltaco/Adafruit_nRF52_Bootloader_OTAFIX/releases/latest"
 /* В официальном OTAFIX платы M8 нет, загрузчик приложен к релизу ShadoW */
 #define OTAFIX_M8_URL "https://github.com/shadowroot2/ZephCore/releases/tag/shadow-v20261222.1"
-#define BOOT_BUTTON  GPIO_NUM_0
+#define BOOT_BUTTON  ((gpio_num_t)BOARD_BTN_GPIO)
 #define FIRST_TRY_US (75 * 1000000LL) /* столько ждём первую связь с новыми настройками */
 #define OFFLINE_US   (15 * 60 * 1000000LL) /* без Telegram столько - перезагрузка */
 
@@ -750,12 +752,12 @@ static void do_files(void)
 			      f->rel ? "📥 " : "", f->name, (unsigned)(f->size / 1024));
 	}
 	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память».\n"
-		 "⭐ этот файл зальёт кнопка BOOT на плате, один на каждую модель.\n"
+		 "⭐ этот файл зальёт кнопка " BOARD_BTN " на плате, один на каждую модель.\n"
 		 "📥 скачан из релиза: новая сборка заменит его сама.");
 	kb = row(kb, "📥 Сохранить весь релиз", 'A', 0);
 	row(kb, "📥 Выбрать из релиза", 'R', 0);
 	if (lib_count()) {
-		row(kb, "⭐ Для кнопки BOOT…", 'Z', 0);
+		row(kb, "⭐ Для кнопки " BOARD_BTN "…", 'Z', 0);
 		row(kb, "🗑 Удалить…", 'D', 0);
 	}
 	tg_send(text, kb);
@@ -846,7 +848,7 @@ static void do_star_list(void)
 		snprintf(label, sizeof(label), "%s %s", lib_get(i)->star ? "⭐" : "☆", lib_get(i)->name);
 		kb = row(kb, label, 'z', i);
 	}
-	tg_send("Какой файл заливать по кнопке BOOT?\nОтмеченный ⭐ - один на каждую модель платы.",
+	tg_send("Какой файл заливать по кнопке " BOARD_BTN "?\nОтмеченный ⭐ - один на каждую модель платы.",
 		row(kb, "💾 К списку", 'F', 0));
 }
 
@@ -960,7 +962,7 @@ static void ask_setup(void)
 		"Сначала прочитай, потом жми кнопку: после неё я отключусь от Telegram.\n\n"
 		"Как подключиться:\n"
 		"1️⃣ Будь рядом с платой, скопируй токен бота, если меняешь его\n"
-		"2️⃣ Нажми кнопку ниже и подожди, пока светодиод загорится радугой\n"
+		"2️⃣ Нажми кнопку ниже и подожди, пока " BOARD_SETUP_SIGN "\n"
 		"3️⃣ В настройках WiFi телефона выбери сеть " PORTAL_SSID ". Пароль: тот, что ты задал для сетей платы, сначала это " AP_PASS_DEFAULT "\n"
 		"4️⃣ Страница откроется сама. Если нет, набери в браузере http://192.168.4.1\n"
 		"5️⃣ Найди свою сеть, впиши данные и нажми «Сохранить и подключиться»\n"
@@ -1611,6 +1613,7 @@ void app_main(void)
 	s_pending = st == ESP_OTA_IMG_PENDING_VERIFY;
 	if (!ready || asked) {
 		led_set(LED_SETUP);
+		display_init();
 		/* Пустая плата ждёт сколько угодно. Свежее обновление без настроек через
 		 * 10 минут перезагрузится, и загрузчик вернёт прежнюю версию. */
 		portal_run(why, ready || s_pending);
@@ -1619,6 +1622,7 @@ void app_main(void)
 	gpio_set_direction(BOOT_BUTTON, GPIO_MODE_INPUT);
 	gpio_set_pull_mode(BOOT_BUTTON, GPIO_PULLUP_ONLY);
 	nodes_init(); /* кнопка смотрит на замок */
+	display_init();
 	xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
 
 	ESP_ERROR_CHECK(net_init());

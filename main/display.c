@@ -1,0 +1,336 @@
+#include "display.h"
+
+#include "board.h"
+
+#if !CONFIG_ZU_BOARD_STICKS3
+void display_init(void) {}
+#else
+
+#include <string.h>
+
+#include "cfg.h"
+#include "led.h"
+#include "net.h"
+#include "nodes.h"
+#include "portal.h"
+#include "tg.h"
+#include "ui.h"
+
+#include "driver/gpio.h"
+#include "driver/i2c_master.h"
+#include "driver/ledc.h"
+#include "driver/spi_master.h"
+#include "esp_app_desc.h"
+#include "esp_check.h"
+#include "esp_heap_caps.h"
+#include "esp_lcd_panel_io.h"
+#include "esp_lcd_panel_ops.h"
+#include "esp_lcd_panel_st7789.h"
+#include "esp_log.h"
+#include "esp_netif.h"
+#include "esp_rom_crc.h"
+#include "esp_timer.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+#include "freertos/task.h"
+
+/* Выводы: https://docs.m5stack.com/en/core/StickS3 */
+#define PIN_MOSI 39
+#define PIN_SCK  40
+#define PIN_DC   45
+#define PIN_CS   41
+#define PIN_RST  21
+#define PIN_BL   38
+#define PIN_SDA  47
+#define PIN_SCL  48
+#define PIN_KEY1 BOARD_BTN_GPIO
+#define PIN_KEY2 12
+#define PM1_ADDR 0x6E /* M5PM1: питание экрана, аккумулятор */
+
+#define STRIP_H   15  /* столько строк за одну передачу */
+#define BL_FULL   700 /* из 1023 */
+#define BL_DIM    60
+#define BRIGHT_US (60 * 1000000LL) /* аккумулятор маленький, 250 мА·ч: потом приглушаем */
+
+static const char *TAG = "display";
+static i2c_master_dev_handle_t s_pm1;
+static esp_lcd_panel_handle_t s_panel;
+static SemaphoreHandle_t s_sent;
+static uint16_t *s_frame, *s_strip;
+
+static esp_err_t pm1_read(uint8_t reg, uint8_t *v, size_t n)
+{
+	return i2c_master_transmit_receive(s_pm1, &reg, 1, v, n, 100);
+}
+
+static esp_err_t pm1_write(uint8_t reg, uint8_t v)
+{
+	return i2c_master_transmit(s_pm1, (uint8_t[]){ reg, v }, 2, 100);
+}
+
+static esp_err_t pm1_bits(uint8_t reg, uint8_t clear, uint8_t set)
+{
+	uint8_t v;
+
+	ESP_RETURN_ON_ERROR(pm1_read(reg, &v, 1), TAG, "PM1, регистр %02x", reg);
+	return pm1_write(reg, (uint8_t)((v & ~clear) | set));
+}
+
+/* Питание экрана включает GPIO2 микросхемы PM1. Порядок команд - из драйвера M5GFX. */
+static esp_err_t power_on(void)
+{
+	i2c_master_bus_config_t bc = {
+		.i2c_port = -1, .sda_io_num = PIN_SDA, .scl_io_num = PIN_SCL,
+		.clk_source = I2C_CLK_SRC_DEFAULT, .glitch_ignore_cnt = 7,
+		.flags.enable_internal_pullup = true,
+	};
+	i2c_device_config_t dc = { .device_address = PM1_ADDR, .scl_speed_hz = 100000 };
+	i2c_master_bus_handle_t bus;
+	esp_err_t err = ESP_FAIL;
+
+	ESP_RETURN_ON_ERROR(i2c_new_master_bus(&bc, &bus), TAG, "I2C");
+	ESP_RETURN_ON_ERROR(i2c_master_bus_add_device(bus, &dc, &s_pm1), TAG, "I2C");
+	/* PM1 мог уснуть: первое обращение его только будит. Заодно запрещаем сон. */
+	for (int i = 0; i < 10 && err != ESP_OK; i++) {
+		if (i) {
+			vTaskDelay(pdMS_TO_TICKS(20));
+		}
+		err = pm1_write(0x09, 0x00);
+	}
+	ESP_RETURN_ON_ERROR(err, TAG, "PM1 не отвечает");
+	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x30, 0), TAG, "PM1");    /* GPIO2 - обычный вывод */
+	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0, 0x04), TAG, "PM1");    /* на выход */
+	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
+	return pm1_bits(0x11, 0, 0x04);                              /* включить */
+}
+
+static void backlight(int duty)
+{
+	ledc_set_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0, duty);
+	ledc_update_duty(LEDC_LOW_SPEED_MODE, LEDC_CHANNEL_0);
+}
+
+/* Вызывается из прерывания: полоса ушла на экран, буфер свободен. */
+static bool IRAM_ATTR on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_event_data_t *e, void *ctx)
+{
+	BaseType_t woken = pdFALSE;
+
+	xSemaphoreGiveFromISR(s_sent, &woken);
+	return woken == pdTRUE;
+}
+
+static esp_err_t panel_init(void)
+{
+	ledc_timer_config_t lt = {
+		.speed_mode = LEDC_LOW_SPEED_MODE, .duty_resolution = LEDC_TIMER_10_BIT,
+		.timer_num = LEDC_TIMER_0, .freq_hz = 5000, .clk_cfg = LEDC_AUTO_CLK,
+	};
+	ledc_channel_config_t lc = {
+		.gpio_num = PIN_BL, .speed_mode = LEDC_LOW_SPEED_MODE, .channel = LEDC_CHANNEL_0,
+		.timer_sel = LEDC_TIMER_0, .duty = 0,
+	};
+	spi_bus_config_t sb = {
+		.mosi_io_num = PIN_MOSI, .miso_io_num = -1, .sclk_io_num = PIN_SCK,
+		.quadwp_io_num = -1, .quadhd_io_num = -1,
+		.max_transfer_sz = UI_W * STRIP_H * 2,
+	};
+	esp_lcd_panel_io_spi_config_t io = {
+		.cs_gpio_num = PIN_CS, .dc_gpio_num = PIN_DC, .spi_mode = 0,
+		.pclk_hz = 40 * 1000 * 1000, .trans_queue_depth = 2,
+		.on_color_trans_done = on_sent, .lcd_cmd_bits = 8, .lcd_param_bits = 8,
+	};
+	esp_lcd_panel_dev_config_t pc = {
+		.reset_gpio_num = PIN_RST, .rgb_ele_order = LCD_RGB_ELEMENT_ORDER_BGR,
+		.bits_per_pixel = 16,
+	};
+	esp_lcd_panel_io_handle_t h;
+
+	s_sent = xSemaphoreCreateBinary();
+	s_frame = heap_caps_malloc(UI_W * UI_H * 2, MALLOC_CAP_SPIRAM);
+	s_strip = heap_caps_malloc(UI_W * STRIP_H * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+	if (!s_sent || !s_frame || !s_strip) {
+		return ESP_ERR_NO_MEM;
+	}
+	ESP_RETURN_ON_ERROR(ledc_timer_config(&lt), TAG, "подсветка");
+	ESP_RETURN_ON_ERROR(ledc_channel_config(&lc), TAG, "подсветка");
+	ESP_RETURN_ON_ERROR(spi_bus_initialize(SPI2_HOST, &sb, SPI_DMA_CH_AUTO), TAG, "SPI");
+	ESP_RETURN_ON_ERROR(esp_lcd_new_panel_io_spi(SPI2_HOST, &io, &h), TAG, "SPI");
+	ESP_RETURN_ON_ERROR(esp_lcd_new_panel_st7789(h, &pc, &s_panel), TAG, "ST7789");
+	ESP_RETURN_ON_ERROR(esp_lcd_panel_reset(s_panel), TAG, "ST7789");
+	ESP_RETURN_ON_ERROR(esp_lcd_panel_init(s_panel), TAG, "ST7789");
+	ESP_RETURN_ON_ERROR(esp_lcd_panel_invert_color(s_panel, true), TAG, "ST7789");
+	/* Экран 135x240 лежит в середине памяти 240x320 (52, 40), а мы повёрнуты набок. */
+	ESP_RETURN_ON_ERROR(esp_lcd_panel_swap_xy(s_panel, true), TAG, "ST7789");
+	ESP_RETURN_ON_ERROR(esp_lcd_panel_mirror(s_panel, true, false), TAG, "ST7789");
+	return esp_lcd_panel_set_gap(s_panel, 40, 53);
+}
+
+static void push(void)
+{
+	for (int y = 0; y < UI_H; y += STRIP_H) {
+		memcpy(s_strip, s_frame + y * UI_W, UI_W * STRIP_H * 2);
+		if (esp_lcd_panel_draw_bitmap(s_panel, 0, y, UI_W, y + STRIP_H, s_strip) != ESP_OK ||
+		    !xSemaphoreTake(s_sent, pdMS_TO_TICKS(200))) {
+			ESP_LOGW(TAG, "экран не принял картинку");
+			return;
+		}
+	}
+}
+
+/* Напряжение литиевого аккумулятора в проценты, грубо. */
+static int percent(int mv)
+{
+	static const struct { int mv, pct; } T[] = {
+		{ 3300, 0 }, { 3600, 10 }, { 3700, 25 }, { 3800, 45 }, { 3900, 62 }, { 4000, 78 }, { 4150, 100 },
+	};
+
+	if (mv <= T[0].mv) {
+		return 0;
+	}
+	for (size_t i = 1; i < sizeof(T) / sizeof(T[0]); i++) {
+		if (mv < T[i].mv) {
+			return T[i - 1].pct + (mv - T[i - 1].mv) * (T[i].pct - T[i - 1].pct) /
+						      (T[i].mv - T[i - 1].mv);
+		}
+	}
+	return 100;
+}
+
+static void read_power(ui_t *u)
+{
+	uint8_t v[4]; /* аккумулятор и вход USB, мВ, младший байт первый */
+
+	if (pm1_read(0x22, v, sizeof(v)) != ESP_OK) {
+		u->batt = -1;
+		u->usb = false;
+		return;
+	}
+	u->batt = percent(v[0] | v[1] << 8);
+	u->usb = (v[2] | v[3] << 8) > 4000;
+}
+
+static void read_state(ui_t *u)
+{
+	static op_status_t st; /* почти 2 КБ, для стека много */
+	static uint32_t seen;
+	const led_mode_t led = led_get();
+	const bool def = strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0;
+	const bool busy = op_active();
+
+	op_get_status(&st);
+	u->hold = (ui_hold_t)led_get_hold();
+	u->busy = busy;
+	u->clients = 0;
+	u->pass[0] = u->text[0] = 0;
+	u->pct = -1;
+	u->result = busy ? UI_NONE : led == LED_OK ? UI_OK : led == LED_ERROR ? UI_ERROR : UI_NONE;
+	if (busy) {
+		strlcpy(u->text, st.text, sizeof(u->text));
+		u->pct = st.pct;
+	} else if (u->result == UI_NONE) {
+		seen = st.res_id;
+	} else if (seen != st.res_id) { /* итог именно этого дела, а не прошлого */
+		strlcpy(u->text, st.res, sizeof(u->text));
+		utf8_clean_text(u->text); /* могли разрезать букву пополам */
+	}
+
+	if (led == LED_SETUP) {
+		u->mode = UI_SETUP;
+		u->busy = false;
+		strlcpy(u->ssid, PORTAL_SSID, sizeof(u->ssid));
+	} else if (net_on_node()) {
+		u->mode = UI_NODE;
+		strlcpy(u->ssid, OTA_SSID, sizeof(u->ssid));
+	} else if (net_local()) {
+		u->mode = UI_LOCAL;
+		u->clients = net_local_clients();
+		strlcpy(u->ssid, LOCAL_SSID, sizeof(u->ssid));
+	} else {
+		u->mode = net_connected() ? UI_ROUTER : UI_CONNECTING;
+		strlcpy(u->ssid, cfg()->ssid, sizeof(u->ssid));
+	}
+	if (u->mode == UI_SETUP || u->mode == UI_LOCAL) {
+		strlcpy(u->addr, "http://192.168.4.1", sizeof(u->addr));
+		strlcpy(u->pass, def ? AP_PASS_DEFAULT : "", sizeof(u->pass));
+	} else {
+		esp_netif_ip_info_t ip = { 0 };
+		esp_netif_t *n = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+
+		if (n) {
+			esp_netif_get_ip_info(n, &ip);
+		}
+		snprintf(u->addr, sizeof(u->addr), "http://" IPSTR, IP2STR(&ip.ip));
+	}
+	u->tg = !cfg()->tg ? UI_TG_OFF : tg_online() ? UI_TG_UP : UI_TG_DOWN;
+}
+
+static void display_task(void *arg)
+{
+	static ui_t now, last;
+	uint32_t crc = 0;
+	int64_t bright = esp_timer_get_time(), power = 0;
+	int duty = 0;
+	bool first = true;
+
+	now.batt = -1;
+	strlcpy(now.ver, esp_app_get_description()->version, sizeof(now.ver));
+	for (;; vTaskDelay(pdMS_TO_TICKS(100))) {
+		int64_t t = esp_timer_get_time();
+
+		if (first || t - power > 10 * 1000000LL) {
+			read_power(&now);
+			power = t;
+		}
+		read_state(&now);
+		/* Заряд меняется сам по себе, экран из-за него не будим. */
+		last.batt = now.batt;
+		last.usb = now.usb;
+		if (first || memcmp(&now, &last, sizeof(now)) != 0 || now.busy ||
+		    gpio_get_level(PIN_KEY1) == 0 || gpio_get_level(PIN_KEY2) == 0) {
+			bright = t;
+		}
+		last = now;
+
+		ui_render(&now, s_frame);
+		uint32_t c = esp_rom_crc32_le(0, (const uint8_t *)s_frame, UI_W * UI_H * 2);
+
+		if (first || c != crc) {
+			push();
+			crc = c;
+		}
+		int want = t - bright < BRIGHT_US ? BL_FULL : BL_DIM;
+
+		if (want != duty) {
+			backlight(want);
+			duty = want;
+		}
+		if (first) {
+			esp_lcd_panel_disp_on_off(s_panel, true);
+			first = false;
+		}
+	}
+}
+
+void display_init(void)
+{
+	const gpio_config_t keys = {
+		.pin_bit_mask = 1ULL << PIN_KEY1 | 1ULL << PIN_KEY2,
+		.mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_ENABLE,
+	};
+	esp_err_t err = gpio_config(&keys);
+
+	/* Без экрана работать можно, поэтому ошибка не фатальна. */
+	if (err == ESP_OK) {
+		err = power_on();
+	}
+	if (err == ESP_OK) {
+		vTaskDelay(pdMS_TO_TICKS(20));
+		err = panel_init();
+	}
+	if (err != ESP_OK) {
+		ESP_LOGE(TAG, "экран не завёлся: %s", esp_err_to_name(err));
+		return;
+	}
+	xTaskCreate(display_task, "display", 6144, NULL, 2, NULL);
+}
+#endif

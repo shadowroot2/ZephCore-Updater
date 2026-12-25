@@ -6,15 +6,21 @@
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
+
+#include "board.h"
+
+#if !CONFIG_ZU_BOARD_STICKS3
 #include "led_strip.h"
 
 /* У ESP32-S3-DevKitC-1 светодиод на GPIO48 (v1.0) или GPIO38 (v1.1), у клонов тоже
  * по-разному. Оба вывода больше ничем не заняты, поэтому сигнал идёт на оба. */
 static const int PINS[] = { 48, 38 };
 #define NPINS (sizeof(PINS) / sizeof(PINS[0]))
-#define MAX_LEVEL 40 /* из 255: на полной яркости WS2812 слепит */
 
 static led_strip_handle_t s_led[NPINS];
+#endif
+#define MAX_LEVEL 40 /* из 255: на полной яркости WS2812 слепит */
+
 static volatile led_mode_t s_mode = LED_CONNECTING;
 static volatile int64_t s_since;
 
@@ -22,6 +28,8 @@ static volatile bool s_local;
 static volatile led_hold_t s_hold;
 
 void led_hold(led_hold_t h) { s_hold = h; }
+led_hold_t led_get_hold(void) { return s_hold; }
+led_mode_t led_get(void) { return s_mode; }
 
 void led_set_local(bool on) { s_local = on; }
 
@@ -101,12 +109,14 @@ static void led_task(void *arg)
 			}
 		}
 		if (r != lr || g != lg || b != lb) {
+#if !CONFIG_ZU_BOARD_STICKS3
 			for (size_t i = 0; i < NPINS; i++) {
 				if (s_led[i]) {
 					led_strip_set_pixel(s_led[i], 0, r, g, b);
 					led_strip_refresh(s_led[i]);
 				}
 			}
+#endif
 			lr = r, lg = g, lb = b;
 		}
 		vTaskDelay(pdMS_TO_TICKS(20));
@@ -115,6 +125,7 @@ static void led_task(void *arg)
 
 void led_init(void)
 {
+#if !CONFIG_ZU_BOARD_STICKS3 /* там на GPIO38 и 48 подсветка и питание */
 	for (size_t i = 0; i < NPINS; i++) {
 		led_strip_config_t sc = {
 			.strip_gpio_num = PINS[i], .max_leds = 1, .led_model = LED_MODEL_WS2812,
@@ -127,6 +138,7 @@ void led_init(void)
 			ESP_LOGW("led", "GPIO%d не завёлся", PINS[i]);
 		}
 	}
+#endif
 	led_set(LED_CONNECTING);
 	xTaskCreate(led_task, "led", 3072, NULL, 3, NULL);
 }

@@ -20,8 +20,11 @@ static volatile int s_reason;
 
 static volatile bool s_was_up;
 static volatile bool s_local;
+static volatile bool s_node;
 
 bool net_was_up(void) { return s_was_up; }
+bool net_on_node(void) { return s_node; }
+bool net_connected(void) { return s_ev && (xEventGroupGetBits(s_ev) & EV_IP); }
 int net_last_reason(void) { return s_reason; }
 
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
@@ -148,6 +151,7 @@ int net_scan_ota(net_ap_t *out, int max)
 
 bool net_join_ota(const uint8_t bssid[6])
 {
+	s_node = true;
 	connect_to(OTA_SSID, "", bssid);
 	return net_wait(30000);
 }
@@ -202,6 +206,7 @@ bool net_local_try_home(uint32_t ms)
 
 void net_go_home(void)
 {
+	s_node = false;
 	if (s_local) {
 		sta_off();
 		return;

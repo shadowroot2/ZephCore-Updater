@@ -73,6 +73,11 @@ void op_result(bool ok, const char *text)
 
 void op_get_status(op_status_t *out)
 {
+	if (!s_mx) { /* экран спрашивает и до nodes_init() */
+		memset(out, 0, sizeof(*out));
+		out->pct = -1;
+		return;
+	}
 	xSemaphoreTake(s_mx, portMAX_DELAY);
 	*out = s_st;
 	xSemaphoreGive(s_mx);

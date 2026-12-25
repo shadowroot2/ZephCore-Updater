@@ -15,6 +15,10 @@ int net_scan_ota(net_ap_t *out, int max);
 /* Уйти с роутера на точку узла; возврат - net_go_home() в любом случае. */
 bool net_join_ota(const uint8_t bssid[6]);
 void net_go_home(void);
+/* Сейчас на точке узла, а не у роутера. */
+bool net_on_node(void);
+/* Есть адрес. Можно звать и до net_init(). */
+bool net_connected(void);
 /* Был ли адрес от роутера хоть раз после включения. */
 bool net_was_up(void);
 /* Автономный режим: своя сеть LOCAL_SSID с паролем cfg()->ap_pass, роутер не ищем. */

@@ -1,0 +1,6 @@
+menu "ZephCore Updater"
+    config ZU_BOARD_STICKS3
+        bool "Плата M5Stack StickS3 (экран вместо светодиода)"
+        depends on IDF_TARGET_ESP32S3
+        default n
+endmenu

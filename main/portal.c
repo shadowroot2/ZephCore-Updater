@@ -1,4 +1,5 @@
 #include "portal.h"
+#include "board.h"
 #include "cfg.h"
 
 #include <stdlib.h>
@@ -110,6 +111,7 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddBoolToObject(j, "web", !cfg()->svc_set || cfg()->web);
 	cJSON_AddBoolToObject(j, "webpass", cfg()->web_pass[0] != 0);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
+	cJSON_AddStringToObject(j, "btn", BOARD_BTN);
 	cJSON_AddBoolToObject(j, "ai", cfg()->ai);
 	cJSON_AddBoolToObject(j, "aikey", cfg()->ai_key[0] != 0);
 	cJSON_AddBoolToObject(j, "apdef", strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0);

@@ -1,6 +1,6 @@
 #pragma once
 #include <stdbool.h>
-/* Индикация на RGB-светодиоде платы (WS2812). */
+/* Индикация на RGB-светодиоде платы (WS2812). У StickS3 его нет, режим показывает экран. */
 typedef enum {
 	LED_SETUP,      /* радуга: страница настройки */
 	LED_CONNECTING, /* жёлтый мигает: нет WiFi или Telegram */
@@ -14,6 +14,7 @@ typedef enum {
 
 void led_init(void);
 void led_set(led_mode_t mode);
+led_mode_t led_get(void); /* экран показывает то же, что светодиод */
 
 /* Ответ на кнопку BOOT. Показывается поверх обычного режима, пока её держат. */
 typedef enum {
@@ -23,6 +24,7 @@ typedef enum {
 	HOLD_WIPE,    /* часто мигает красным: отпустишь - настройки сотрутся */
 } led_hold_t;
 void led_hold(led_hold_t h);
+led_hold_t led_get_hold(void);
 
 /* Автономный режим: вспышка ожидания бирюзовая, а не зелёная. */
 void led_set_local(bool on);

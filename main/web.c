@@ -1,4 +1,5 @@
 #include "web.h"
+#include "board.h"
 
 #include <ctype.h>
 #include <stdio.h>
@@ -311,7 +312,7 @@ bool web_auto_flash(void)
 	if (!op_try(OP_BTN, 1500)) {
 		return false;
 	}
-	s_from = "🔘 По кнопке BOOT";
+	s_from = "🔘 По кнопке " BOARD_BTN;
 	return job_start("auto", 0) == NULL;
 }
 
@@ -518,6 +519,8 @@ static esp_err_t state_get(httpd_req_t *r)
 
 	op_get_status(&st);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
+	cJSON_AddStringToObject(j, "btn", BOARD_BTN);
+	cJSON_AddStringToObject(j, "sign", BOARD_SETUP_SIGN);
 	cJSON_AddBoolToObject(j, "busy", !peek);
 	cJSON_AddBoolToObject(j, "batch", batch_running());
 	cJSON_AddBoolToObject(j, "local", net_local());

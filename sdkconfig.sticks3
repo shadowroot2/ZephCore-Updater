@@ -1,0 +1,4 @@
+# M5Stack StickS3. Дополняет sdkconfig.defaults: idf.py -B build-sticks3 -D ZU_BOARD=sticks3 build
+CONFIG_ZU_BOARD_STICKS3=y
+CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-sticks3.csv"

@@ -58,7 +58,7 @@ a{color:var(--acc);font-weight:600}
 <small>Тот же, что вводишь в телефоне при подключении к узлу. Один на все узлы, сначала это 123456. Пусто: оставить как есть.</small></section>
 <section><h2>🔒 Сети платы</h2>
 <label for="appass">Пароль сетей обновлятора</label><input id="appass" autocomplete="off" autocapitalize="none" autocorrect="off" minlength="8" maxlength="63" placeholder="zephcore">
-<small>Для ZephCore-Updater-Config (эта настройка) и ZephCore Updater (работа без роутера). Пусто: оставить как есть, сначала это zephcore. Забудешь: держи BOOT 10 секунд, настройки сотрутся, и пароль снова будет zephcore.</small></section>
+<small>Для ZephCore-Updater-Config (эта настройка) и ZephCore Updater (работа без роутера). Пусто: оставить как есть, сначала это zephcore. Забудешь: держи <span id="btn">BOOT</span> 10 секунд, настройки сотрутся, и пароль снова будет zephcore.</small></section>
 <button class="go" id="go">Сохранить и подключиться</button>
 <section class="solo"><h2>🏕 Нет роутера?</h2>
 <button type="button" id="solo">Работать без роутера</button>
@@ -77,6 +77,7 @@ function svc(e){
 $('tg').onchange=$('web').onchange=$('ai').onchange=svc;
 $('eye2').onchange=function(){$('webpass').type=this.checked?'text':'password'};
 fetch('/info').then(function(r){return r.json()}).then(function(d){
+  $('btn').textContent=d.btn;
   saved=d.ssid;$('ssid').value=d.ssid;$('admin').value=d.admin;
   if(d.ssid)$('pass').placeholder='не менять';
   if(d.token)$('token').placeholder='не менять';
