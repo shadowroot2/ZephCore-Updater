@@ -239,7 +239,7 @@ static void battery(const ui_t *u)
 	if (pct >= 0) {
 		snprintf(b, sizeof(b), "%d%%", pct);
 		fill(x + 2, y + 2, in * pct / 100, h - 4,
-		     pct <= 15 ? RGB(200, 30, 30) : pct <= 35 ? RGB(170, 105, 0) : RGB(0, 135, 60));
+		     pct <= 30 ? RED : GREEN);
 	}
 	const int n = (int)strlen(b), w = n * FONT_W + (charge ? 9 : 0);
 	int tx = x + (BATT_W - w) / 2;
@@ -415,7 +415,7 @@ void ui_render(const ui_t *u, uint16_t *px)
 	static const struct { const char *title; uint16_t color; } MODE[] = {
 		[UI_SETUP] = { "НАСТРОЙКА", BLUE },
 		[UI_CONNECTING] = { "ИЩУ РОУТЕР", AMBER },
-		[UI_ROUTER] = { "РОУТЕР", GREEN },
+		[UI_ROUTER] = { "РОУТЕР", MC_BLUE },
 		[UI_LOCAL] = { "АВТОНОМНО", CYAN },
 		[UI_NODE] = { "СЕТЬ УЗЛА", VIOLET },
 	}, JOB[] = {

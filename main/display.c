@@ -54,6 +54,9 @@ void display_init(void) {}
 #define PIN_KEY2 BOARD_BTN_GPIO
 #define PM1_ADDR 0x6E /* M5PM1: питание экрана, аккумулятор */
 
+/* Задача экрана и прерывание SPI обязаны быть на одном ядре. На разных задача просит шину, пока прерывание
+ * ещё выходит, оно просьбу не замечает (spi_bus_lock в ESP-IDF 6.0.1), и экран замирает навсегда. */
+#define LCD_CORE  1
 #define STRIP_H   5   /* столько строк за одну передачу */
 #define BL_MAX    1023
 #define BL_DIM    60
@@ -66,6 +69,7 @@ static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
 static uint16_t *s_frame, *s_strip;
 static volatile bool s_battery, s_off;
+static volatile int s_pct = -1;
 static SemaphoreHandle_t s_dark; /* экран погашен, можно спать */
 
 static esp_err_t pm1_read(uint8_t reg, uint8_t *v, size_t n)
@@ -136,6 +140,8 @@ static bool IRAM_ATTR on_sent(esp_lcd_panel_io_handle_t io, esp_lcd_panel_io_eve
 	BaseType_t woken = pdFALSE;
 
 	xSemaphoreGiveFromISR(s_sent, &woken);
+	/* Ответ этой функции драйвер не читает, и без переключения задача спала бы до тика: 100 мс на картинку. */
+	portYIELD_FROM_ISR(woken);
 	return woken == pdTRUE;
 }
 
@@ -153,6 +159,7 @@ static esp_err_t panel_init(void)
 		.mosi_io_num = PIN_MOSI, .miso_io_num = -1, .sclk_io_num = PIN_SCK,
 		.quadwp_io_num = -1, .quadhd_io_num = -1,
 		.max_transfer_sz = UI_W * STRIP_H * 2,
+		.isr_cpu_id = LCD_CORE ? ESP_INTR_CPU_AFFINITY_1 : ESP_INTR_CPU_AFFINITY_0,
 	};
 	esp_lcd_panel_io_spi_config_t io = {
 		.cs_gpio_num = PIN_CS, .dc_gpio_num = PIN_DC, .spi_mode = 0,
@@ -247,6 +254,7 @@ static void read_power(ui_t *u)
 	if (u->batt < 0 || abs(pct - u->batt) >= 2 || pct == 0 || pct == 100) {
 		u->batt = pct;
 	}
+	s_pct = u->batt;
 	if (!logged || esp_timer_get_time() - logged > 60 * 1000000LL) {
 		logged = esp_timer_get_time();
 		ESP_LOGI(TAG, "аккумулятор %d мВ (сейчас %d), %d %%, USB %d мВ%s", avg / 16, mv,
@@ -271,9 +279,11 @@ static void read_state(ui_t *u)
 	static uint32_t seen;
 	const led_mode_t led = led_get();
 	const bool def = strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0;
-	const bool busy = op_active();
 
 	op_get_status(&st);
+	/* Фоновые проверки идут сами по себе: меню из-за них не прячем. */
+	const bool busy = op_active() && st.who != OP_SYS;
+
 	/* Короткое нажатие - «назад» в меню, подсказку про удержание показываем не сразу. */
 	static int64_t held;
 
@@ -355,6 +365,7 @@ static void read_state(ui_t *u)
 }
 
 bool display_on_battery(void) { return s_battery; }
+int display_battery(void) { return s_pct; }
 
 void display_off(void)
 {
@@ -544,7 +555,7 @@ void display_init(void)
 	}
 	s_dark = xSemaphoreCreateBinary();
 	/* Внутренней памяти мало, а во flash эта задача не ходит: её стек может лежать в PSRAM. */
-	if (xTaskCreateWithCaps(display_task, "display", 6144, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+	if (xTaskCreatePinnedToCoreWithCaps(display_task, "display", 6144, NULL, 2, NULL, LCD_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
 		ESP_LOGE(TAG, "не хватило памяти");
 	}
 }

@@ -2,6 +2,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "ai.h"
 #include "batch.h"
@@ -25,6 +26,7 @@
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
+#include "freertos/idf_additions.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
 #include "driver/gpio.h"
@@ -1488,6 +1490,11 @@ static void on_update(cJSON *m, cJSON *cb)
 	}
 }
 
+#if CONFIG_ZU_BOARD_STICKS3
+/* -1 - заряд неизвестен */
+static const char *batt_icon(int pct) { return pct >= 0 && pct <= 30 ? "🪫" : "🔋"; }
+#endif
+
 static void bot_task(void *arg)
 {
 	int64_t offset = 0, last_ok = esp_timer_get_time();
@@ -1526,7 +1533,11 @@ static void bot_task(void *arg)
 				ESP_LOGE(TAG, "нет Telegram 15 минут, перезагрузка");
 				esp_restart();
 			}
-			vTaskDelay(pdMS_TO_TICKS(5000));
+			if (net_wait(0)) {
+				vTaskDelay(pdMS_TO_TICKS(5000));
+			} else {
+				net_wait(5000); /* сеть появилась - пробуем сразу */
+			}
 			continue;
 		}
 		const bool back = offline;
@@ -1546,6 +1557,16 @@ static void bot_task(void *arg)
 			char hi[384], web[96];
 			int n = snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, версия %s", ver);
 
+#if CONFIG_ZU_BOARD_STICKS3
+			const int pct = display_battery();
+
+			if (pct >= 0) { /* -1 - заряд не прочитался */
+				const bool batt = display_on_battery();
+
+				n += snprintf(hi + n, sizeof(hi) - n, "\n\n%s %s, заряд %d%%", batt ? batt_icon(pct) : "🔌",
+					      batt ? "От аккумулятора" : "От USB", pct);
+			}
+#endif
 			if (cfg()->web) {
 				web_address(web, sizeof(web));
 				n += snprintf(hi + n, sizeof(hi) - n, "\n\n🌐 %s", web);
@@ -1589,6 +1610,65 @@ static void bot_task(void *arg)
 		last_ok = esp_timer_get_time();
 	}
 }
+
+#if CONFIG_ZU_BOARD_STICKS3
+/* Пишем в чат, когда пропало питание по USB и когда вернулось. Вместе с питанием часто гаснет и роутер,
+ * поэтому сообщение ждёт связи. Успело вернуться - шлём одно, с временем простоя. */
+static void power_task(void *arg)
+{
+	RTC_DATA_ATTR static bool lost;      /* переживают сон: питание могло вернуться, пока спали */
+	RTC_DATA_ATTR static time_t lost_at;
+	RTC_DATA_ATTR static bool known;
+	bool pending = false;
+	int same = 0;
+	char text[256];
+
+	vTaskDelay(pdMS_TO_TICKS(5000)); /* первое измерение уже есть */
+	if (!known) { /* с чем включили, с тем и сравниваем */
+		known = true;
+		lost = display_on_battery();
+		lost_at = time(NULL);
+	}
+	for (;; vTaskDelay(pdMS_TO_TICKS(1000))) {
+		same = display_on_battery() != lost ? same + 1 : 0;
+		if (same >= 10) { /* десять секунд подряд: короткие отключения не считаем */
+			same = 0;
+			lost = !lost;
+			pending = true;
+			ESP_LOGI(TAG, "питание %s", lost ? "пропало" : "вернулось");
+			if (lost) {
+				lost_at = time(NULL);
+			}
+		}
+		if (!pending || op_active() || !net_connected() || !tg_online()) {
+			continue;
+		}
+		const bool now = lost;
+		const int pct = display_battery();
+		const long min = (long)(time(NULL) - lost_at) / 60;
+		int n = snprintf(text, sizeof(text), "%s %s", now ? batt_icon(pct) : "🔌",
+				 now ? "Питание пропало, работаю от аккумулятора" : "Питание вернулось");
+
+		if (now && pct >= 0) {
+			n += snprintf(text + n, sizeof(text) - n, ": %d%%", pct);
+		}
+		if (now && cfg()->sleep_min) {
+			snprintf(text + n, sizeof(text) - n, "\n😴 Через %d мин без дела усну и отвечать не буду", cfg()->sleep_min);
+		} else if (!now && min > 0 && min < 30 * 24 * 60) { /* больше - значит, часы перевели */
+			snprintf(text + n, sizeof(text) - n, min < 60 ? ", не было %ld мин" : ", не было %ld ч %ld мин",
+				 min < 60 ? min : min / 60, min % 60);
+		}
+		const int64_t t0 = esp_timer_get_time();
+
+		if (tg_send(text, NULL)) {
+			pending = false;
+			ESP_LOGI(TAG, "о питании написал за %d мс", (int)((esp_timer_get_time() - t0) / 1000));
+		} else {
+			vTaskDelay(pdMS_TO_TICKS(10000));
+		}
+	}
+}
+#endif
 
 static void *psram_malloc(size_t n) { return heap_caps_malloc(n, MALLOC_CAP_SPIRAM); }
 
@@ -1641,6 +1721,12 @@ void app_main(void)
 	}
 	if (cfg()->tg) {
 		xTaskCreate(bot_task, "bot", 16384, NULL, 5, NULL);
+#if CONFIG_ZU_BOARD_STICKS3
+		/* Во flash не пишет, поэтому стек может лежать в PSRAM. */
+		if (xTaskCreateWithCaps(power_task, "power", 12288, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+			ESP_LOGE(TAG, "о питании не сообщу: нет памяти");
+		}
+#endif
 	} else {
 		xTaskCreate(watch_task, "watch", 10240, NULL, 5, NULL);
 	}

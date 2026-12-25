@@ -99,7 +99,7 @@ int main(int argc, char **argv)
 	u.mode = UI_LOCAL;
 	shot("24-ssid", &u);
 	/* Батарейка: пустая, полная, на зарядке, заряд неизвестен */
-	static const int LEVEL[] = { 0, 5, 15, 30, 60, 100, -1 };
+	static const int LEVEL[] = { 0, 5, 30, 31, 60, 100, -1 };
 
 	for (int i = 0; i < 14; i++) {
 		char name[16];

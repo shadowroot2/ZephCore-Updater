@@ -35,9 +35,10 @@ void menu_init(void) {}
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
-#define STEP_MS   20
+#define STEP_MS   10
+#define PRESS_MS  8    /* короче - дребезг. Быстрые нажатия бывают по 30 мс */
 #define LONG_MS   600  /* держат KEY1 - выбрать */
-#define DOUBLE_MS 250  /* второе нажатие KEY1 не позже - листаем вверх */
+#define DOUBLE_MS 220  /* второе нажатие KEY1 не позже - листаем вверх */
 #define BACK_MS   400  /* KEY2 дольше - уже автопрошивка, см. button_task() */
 #define IDLE_US   (20 * 1000000LL) /* забыли - закрываем меню */
 #define RESULT_US (60 * 1000000LL) /* итог дела держим дольше: его надо прочитать */
@@ -193,6 +194,7 @@ static void build_nodes(void)
 		add(C_NODE, i, signal_of(node_get(i)), "%s%.80s", node_ready(node_get(i)) ? "OTA: " : "", t);
 	}
 	add(C_SCAN, 0, 0, "Искать снова");
+	add(C_BACK, 0, 0, "Назад");
 }
 
 static void build_node(int i)
@@ -233,6 +235,7 @@ static void build_queue(void)
 	} else if (on) {
 		add(C_GO, 0, 0, "Прошить: %d", on);
 	}
+	add(C_BACK, 0, 0, "Назад");
 }
 
 static void build_file(int i)
@@ -397,14 +400,22 @@ static bool alive(const frame_t *f)
 	}
 }
 
+/* Экраны без списков узлов, файлов и журнала: замок им не нужен, и чужая работа их не задерживает. */
+static bool no_lock(screen_t id)
+{
+	return id == S_HOME || id == S_SYS || id == S_SLEEP || id == S_BRIGHT || id == S_QR || id == S_CONFIRM;
+}
+
 /* Собрать верхний экран. false - данные сейчас заняты, попробуем ещё раз. */
 static bool build(void)
 {
-	if (!op_peek()) {
+	const bool lock = !no_lock(top()->id);
+
+	if (lock && !op_peek()) {
 		return false;
 	}
 	xSemaphoreTake(s_mx, portMAX_DELAY);
-	while (s_depth > 1 && !alive(top())) {
+	while (lock && s_depth > 1 && !alive(top())) {
 		s_depth--;
 	}
 	frame_t *f = top();
@@ -458,7 +469,9 @@ static bool build(void)
 	s_gen = core_gen();
 	s_dirty = false;
 	xSemaphoreGive(s_mx);
-	op_unpeek();
+	if (lock) {
+		op_unpeek();
+	}
 	return true;
 }
 
@@ -766,8 +779,22 @@ static void choose(void)
 	}
 }
 
-/* Одиночное нажатие ждёт второго, только когда открыт список: в остальных местах вверх листать нечего. */
-static bool in_list(void) { return s_depth && !s_result && !s_wait; }
+/* Список, где второе быстрое нажатие листает вверх. У QR-кодов шаг может закрыть экран: там только вниз. */
+static bool in_list(void) { return s_depth && !s_result && !s_wait && !s_dirty && top()->id != S_QR; }
+
+/* Пункт не трогает списки: выполняем, даже если они заняты. */
+static bool free_cmd(void)
+{
+	switch (s_cmd[s_view.sel].cmd) {
+	case C_BACK: case C_AI: case C_BRIGHT: case C_BRIGHT_SET: case C_SOUND: case C_SLEEP: case C_SLEEP_SET:
+	case C_SLEEP_NOW:
+		return true;
+	case C_OPEN:
+		return no_lock((screen_t)(s_cmd[s_view.sel].arg & 0xFF));
+	default:
+		return false;
+	}
+}
 
 /* step: 1 - вниз, -1 - вверх, 0 - не листаем */
 static void on_key(int step, bool select, bool back)
@@ -789,11 +816,20 @@ static void on_key(int step, bool select, bool back)
 		}
 		return;
 	}
+	/* Выйти можно всегда, даже если списки сейчас заняты чужим делом. */
+	if (back || (select && s_cmd[s_view.sel].cmd == C_CLOSE)) {
+		if (back) {
+			pop();
+		} else {
+			s_depth = 0;
+		}
+		return;
+	}
 	if (s_dirty) { /* экран ещё старый: не выбираем вслепую */
 		return;
 	}
-	if (back) {
-		pop();
+	if (select && free_cmd()) {
+		choose();
 	} else if (select) {
 		if (!op_peek()) { /* списки меняет кто-то другой */
 			show(false, "Обновлятор занят, попробуй ещё раз");
@@ -880,45 +916,54 @@ static bool sleepy(int64_t used)
 
 static void menu_task(void *arg)
 {
-	int k1 = 0, k2 = 0, gap = 0; /* gap - сколько ещё ждать второго нажатия */
+	/* Время нажатия берём с часов, а не считаем проходами: под нагрузкой проход длиннее STEP_MS, и удержание
+	 * сошло бы за короткое нажатие. */
+	int64_t down1 = 0, down2 = 0, clicked = 0; /* clicked - когда отпустили после первого нажатия, ждём второе */
+	bool held = false, cancelled = false;
 	int64_t used = esp_timer_get_time();
 
 	for (;; vTaskDelay(pdMS_TO_TICKS(STEP_MS))) {
+		const int64_t now = esp_timer_get_time();
 		bool select = false, back = false;
 		int step = 0;
 
 		if (gpio_get_level(BOARD_MENU_GPIO) == 0) {
-			k1 += STEP_MS;
-			select = k1 == LONG_MS; /* сработает, не дожидаясь отпускания */
-			if (select && gap) { /* нажал и сразу зажал: шаг вниз и выбор */
-				gap = 0;
-				on_key(1, false, false);
+			down1 = down1 ? down1 : now;
+			if (!held && now - down1 >= LONG_MS * 1000LL) { /* сработает, не дожидаясь отпускания */
+				select = held = true;
+				if (clicked) { /* нажал и сразу зажал: шаг вниз и выбор */
+					clicked = 0;
+					on_key(1, false, false);
+				}
 			}
-		} else {
-			const bool click = k1 >= 2 * STEP_MS && k1 < LONG_MS;
+		} else if (down1) {
+			const bool click = !held && now - down1 >= PRESS_MS * 1000LL;
 
-			k1 = 0;
-			if (click && gap) {
-				gap = 0;
+			down1 = 0;
+			held = false;
+			if (click && clicked) {
+				clicked = 0;
 				step = -1;
 			} else if (click && in_list()) {
-				gap = DOUBLE_MS;
+				clicked = now;
 			} else if (click) {
 				step = 1;
-			} else if (gap && (gap -= STEP_MS) <= 0) {
-				gap = 0;
-				step = 1;
 			}
+		} else if (clicked && now - clicked >= DOUBLE_MS * 1000LL) { /* второго не дождались */
+			clicked = 0;
+			step = in_list(); /* меню могло закрыться, пока ждали: заново его не открываем */
 		}
 		if (gpio_get_level(BOARD_BTN_GPIO) == 0) {
-			k2 += STEP_MS;
-			if (k2 == BACK_MS) { /* это уже автопрошивка: её ход и итог важнее меню */
+			down2 = down2 ? down2 : now;
+			if (!cancelled && now - down2 >= BACK_MS * 1000LL) { /* это уже автопрошивка: её ход и итог важнее меню */
+				cancelled = true;
 				s_depth = 0;
 				s_result = false;
 			}
-		} else {
-			back = k2 >= 2 * STEP_MS && k2 < BACK_MS;
-			k2 = 0;
+		} else if (down2) {
+			back = !cancelled && now - down2 >= PRESS_MS * 1000LL;
+			down2 = 0;
+			cancelled = false;
 		}
 		if (step || select || back) {
 			used = esp_timer_get_time();
@@ -1030,6 +1075,6 @@ void menu_init(void)
 		return;
 	}
 	s_view.items = s_items;
-	xTaskCreate(menu_task, "menu", 8192, NULL, 4, NULL);
+	xTaskCreate(menu_task, "menu", 8192, NULL, 6, NULL); /* выше бота и заданий: не терять нажатия */
 }
 #endif
