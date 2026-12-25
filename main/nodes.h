@@ -25,6 +25,8 @@ void nodes_init(void);
 /* Замок: поиском, файлом и заливкой одновременно занят кто-то один. */
 typedef enum { OP_SYS, OP_BOT, OP_WEB, OP_BTN } op_who_t;
 bool op_try(op_who_t who, uint32_t wait_ms);
+/* Замок уже есть. На экране настройки его нет: nodes_init() там не зовут. */
+bool op_ready(void);
 void op_end(void);
 /* Когда последний раз работали по просьбе человека, а не сами (OP_SYS). */
 int64_t op_used_us(void);

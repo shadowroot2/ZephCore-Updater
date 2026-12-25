@@ -113,15 +113,12 @@ static esp_err_t power_on(void)
 	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x03, 0), TAG, "PM1");    /* GPIO0 - вход: идёт ли зарядка */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0x01, 0), TAG, "PM1");
-	/* Двойное нажатие кнопки питания выполняем мы, а не PM1, см. power_key() */
-	if (pm1_bits(0x4A, 0, 0x01) != ESP_OK) {
-		ESP_LOGW(TAG, "кнопка питания выключит без мелодии");
-	}
 	sound_init(bus, s_pm1);
 	ESP_RETURN_ON_ERROR(pm1_bits(0x11, 0, 0x04), TAG, "PM1");    /* включить */
 	/* Звук - только после этого: усилитель включается в том же регистре из другой задачи, и одна запись
 	 * стирала бы другую. */
-	if (cfg()->sound) {
+	/* Батарея села так, что плата сбросилась: звук просадил бы её снова, и так по кругу. */
+	if (cfg()->sound && esp_reset_reason() != ESP_RST_BROWNOUT) {
 		sound_play(SND_BOOT);
 	}
 	return ESP_OK;
@@ -392,7 +389,7 @@ static void signal_net(ui_mode_t mode)
 
 	if (mode != UI_ROUTER) {
 		up = false;
-		node |= mode == UI_NODE;
+		node = mode == UI_NODE || (node && mode == UI_CONNECTING);
 		return;
 	}
 	if (!up && !node && t - seen > NET_LOST_US && cfg()->sound) {
@@ -423,7 +420,8 @@ static void power_key(ui_t *u)
 		return;
 	}
 	pressed = 0;
-	if (!op_try(OP_SYS, 0)) { /* замок не отпускаем: выключаемся */
+	/* Замок не отпускаем: выключаемся. Ждём чуть-чуть: его могли взять на миг, чтобы прочитать списки. */
+	if (op_ready() && (op_active() || !op_try(OP_SYS, 500))) {
 		ESP_LOGW(TAG, "идёт дело, не выключаюсь");
 		denied = t;
 		u->denied = true;
@@ -457,6 +455,11 @@ static void display_task(void *arg)
 	int duty = 0;
 	bool first = true;
 
+	/* Двойное нажатие кнопки питания выполняем мы, а не PM1, см. power_key(). Не здесь - значит, экран не
+	 * завёлся, и пусть выключает PM1. */
+	if (pm1_bits(0x4A, 0, 0x01) != ESP_OK) {
+		ESP_LOGW(TAG, "кнопка питания выключит без мелодии");
+	}
 	now.batt = -1;
 	strlcpy(now.ver, esp_app_get_description()->version, sizeof(now.ver));
 	for (;; vTaskDelay(pdMS_TO_TICKS(50))) {

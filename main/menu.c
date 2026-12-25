@@ -583,6 +583,9 @@ static void job_done(void)
 		show(ok, text);
 	}
 	ok |= !fresh;
+	if (!s_depth) { /* пока ждали, меню закрыли */
+		return;
+	}
 	switch (s_after) {
 	case A_STAY: break;
 	case A_ROOT: s_depth = 1, top()->sel = 0; break;
@@ -836,16 +839,19 @@ static void count_old(void)
 	op_unpeek();
 }
 
-/* Глубокий сон: всё выключено, синяя кнопка включает плату заново. Возвращается, если спать нельзя. */
-static void go_sleep(void)
+/* Глубокий сон: всё выключено, синяя кнопка включает плату заново. Возвращает причину, если спать нельзя. */
+static const char *go_sleep(void)
 {
 	esp_ota_img_states_t st = ESP_OTA_IMG_VALID;
 
 	/* Непроверенное обновление после сна загрузчик счёл бы неудачным и вернул прежнюю версию. */
 	esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
-	if (st == ESP_OTA_IMG_PENDING_VERIFY || !op_try(OP_SYS, 0)) {
-		return; /* замок не отпускаем: пока засыпаем, никто ничего не начнёт */
+	if (st == ESP_OTA_IMG_PENDING_VERIFY) {
+		return "Проверяю обновление, попробуй через минуту";
 	}
+	if (op_active() || !op_try(OP_SYS, 500)) {
+		return "Обновлятор занят, попробуй позже";
+	} /* замок не отпускаем: пока засыпаем, никто ничего не начнёт */
 	ESP_LOGI(TAG, "засыпаю");
 	if (cfg()->sound) {
 		sound_off();
@@ -860,6 +866,7 @@ static void go_sleep(void)
 	esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON); /* подтяжка кнопки живёт там */
 	esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_MENU_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
 	esp_deep_sleep_start();
+	return NULL;
 }
 
 /* Без дела и без USB столько минут, сколько задано. */
@@ -922,8 +929,14 @@ static void menu_task(void *arg)
 		}
 		count_old();
 		if (s_sleep || sleepy(used)) {
+			const bool asked = s_sleep;
+
 			s_sleep = false;
-			go_sleep();
+			const char *err = go_sleep();
+
+			if (asked && err) {
+				show(false, err);
+			}
 			used = esp_timer_get_time(); /* не вышло: попробуем позже */
 		}
 		if (s_wait) {
@@ -991,7 +1004,9 @@ int menu_bright(void)
 
 	if (s_mx) {
 		xSemaphoreTake(s_mx, portMAX_DELAY);
-		if (s_depth && !s_dirty && top()->id == S_BRIGHT) {
+		const int d = s_depth; /* меню закрывают без замка */
+
+		if (d > 0 && !s_dirty && s_stack[d - 1].id == S_BRIGHT) {
 			p = (s_view.sel + 1) * 10;
 		}
 		xSemaphoreGive(s_mx);

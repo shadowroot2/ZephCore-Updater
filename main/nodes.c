@@ -42,6 +42,7 @@ void nodes_init(void)
 bool op_peek(void) { return xSemaphoreTake(s_op, pdMS_TO_TICKS(50)); }
 void op_unpeek(void) { xSemaphoreGive(s_op); }
 bool op_active(void) { return s_active; }
+bool op_ready(void) { return s_op && s_mx; }
 
 static void set_status(op_who_t who, int pct, const char *text)
 {
