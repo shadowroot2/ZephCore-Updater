@@ -118,11 +118,13 @@ static esp_err_t power_on(void)
 		ESP_LOGW(TAG, "кнопка питания выключит без мелодии");
 	}
 	sound_init(bus, s_pm1);
-	err = pm1_bits(0x11, 0, 0x04);                               /* включить */
+	ESP_RETURN_ON_ERROR(pm1_bits(0x11, 0, 0x04), TAG, "PM1");    /* включить */
+	/* Звук - только после этого: усилитель включается в том же регистре из другой задачи, и одна запись
+	 * стирала бы другую. */
 	if (cfg()->sound) {
 		sound_play(SND_BOOT);
 	}
-	return err;
+	return ESP_OK;
 }
 
 static void backlight(int duty)

@@ -61,9 +61,10 @@ typedef enum { SINE, BRASS, BUZZER, CLICK } timbre_t;
 typedef struct { short hz[3], ms; timbre_t how; } note_t;
 static const note_t NOTES[][4] = {
 	/* Как у узлов MeshCore (src/helpers/ui/buzzer.h): "d=4,o=5,b=160:16c6,16e6,8g6"
-	 * и "d=4,o=5,b=100:8g5,16e5,16c5" */
+	 * и "d=4,o=5,b=100:8g5,16e5,16c5".
+	 * Вторая у нас на октаву выше: ноты ниже 800 Гц этот динамик почти не воспроизводит. */
 	[SND_BOOT] = { { { 1047 }, 93, BUZZER }, { { 1319 }, 93, BUZZER }, { { 1568 }, 187, BUZZER } },
-	[SND_OFF] = { { { 784 }, 300, BUZZER }, { { 659 }, 150, BUZZER }, { { 523 }, 150, BUZZER } },
+	[SND_OFF] = { { { 1568 }, 300, BUZZER }, { { 1319 }, 150, BUZZER }, { { 1047 }, 150, BUZZER } },
 	[SND_NET] = { { { 1568 }, 80, BUZZER }, { { 0 }, 30 }, { { 2093 }, 160, BUZZER } },
 	[SND_STEP] = { { { 2600 }, 15, CLICK } },
 	[SND_SELECT] = { { { 1900 }, 15, CLICK }, { { 0 }, 45 }, { { 3000 }, 15, CLICK } },
@@ -158,12 +159,16 @@ static esp_err_t play(uint32_t snd)
 	if (err == ESP_OK && (err = i2s_channel_enable(tx)) == ESP_OK) {
 		err = codec_on(); /* кодеку уже нужен идущий BCLK */
 		if (err == ESP_OK) {
-			tone(tx, &(note_t){ .ms = 60 });
+			/* После подачи питания кодек отвечает сразу, а звук даёт только через 0,7 с. */
+			static bool warm;
+
+			tone(tx, &(note_t){ .ms = warm ? 60 : 1000 });
+			warm = true;
 			do {
 				for (int i = 0; i < 4 && NOTES[snd][i].ms; i++) {
 					(NOTES[snd][i].how == CLICK ? click : tone)(tx, &NOTES[snd][i]);
 				}
-				tone(tx, &(note_t){ .ms = 30 });
+				tone(tx, &(note_t){ .ms = snd == SND_OFF ? 200 : 30 }); /* дать доиграть до конца */
 			} while (snd != SND_OFF && xTaskNotifyWait(0, 0, &snd, pdMS_TO_TICKS(1500)));
 		}
 		pm1_bits(0x11, PM1_AMP, 0);
@@ -172,7 +177,7 @@ static esp_err_t play(uint32_t snd)
 		i2s_channel_disable(tx);
 	}
 	i2s_del_channel(tx);
-	s_off = snd == SND_OFF;
+	s_off = snd == SND_OFF && err == ESP_OK; /* не вышло - сыграем ещё раз, питание ещё нужно */
 	return err;
 }
 
@@ -218,7 +223,8 @@ void sound_init(i2c_master_bus_handle_t bus, i2c_master_dev_handle_t pm1)
 	if (!crypto_first() || i2c_master_bus_add_device(bus, &dc, &s_codec) != ESP_OK || pm1_bits(0x16, 0xC0, 0) != ESP_OK ||
 	    pm1_bits(0x11, PM1_AMP, 0) != ESP_OK || pm1_bits(0x13, PM1_AMP, 0) != ESP_OK ||
 	    pm1_bits(0x10, 0, PM1_AMP) != ESP_OK ||
-	    xTaskCreateWithCaps(sound_task, "sound", 4096, NULL, 4, &s_task, MALLOC_CAP_SPIRAM) != pdPASS) {
+	    /* Приоритет выше сетевых заданий: при шифровании мелодия запаздывала на 1-2 секунды. */
+	    xTaskCreateWithCaps(sound_task, "sound", 4096, NULL, 12, &s_task, MALLOC_CAP_SPIRAM) != pdPASS) {
 		ESP_LOGE(TAG, "звук не завёлся");
 		s_task = NULL;
 	}
@@ -235,7 +241,7 @@ void sound_off(void)
 {
 	s_off = false;
 	sound_play(SND_OFF);
-	for (int i = 0; s_task && !s_off && i < 30; i++) {
+	for (int i = 0; s_task && !s_off && i < 80; i++) {
 		vTaskDelay(pdMS_TO_TICKS(100));
 	}
 }
