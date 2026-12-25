@@ -11,6 +11,7 @@
 #include "batch.h"
 #include "cJSON.h"
 #include "cfg.h"
+#include "chat.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -66,23 +67,20 @@ void web_address(char *out, size_t len)
 
 /* ---------- Отчёт в Telegram о том, что делают со страницы ---------- */
 
-static int s_msg;
 static const char *s_from; /* кто начал задание */
 static int64_t s_edit_at;
 
 static void report(const char *text)
 {
 	EXT_RAM_BSS_ATTR static char b[1700]; /* задание одно, сообщение тоже */
+	EXT_RAM_BSS_ATTR static op_status_t st;
 
-	/* Без связи не пробуем: ожидание ответа задержало бы заливку. */
-	if (!cfg()->tg || !tg_online()) {
-		s_msg = 0;
-		return;
+	op_get_status(&st);
+	if (!st.text[0]) { /* дело только началось, показать на экране ещё нечего */
+		op_status(-1, "%s", text);
 	}
 	snprintf(b, sizeof(b), "%s\n\n%s", s_from, text);
-	if (!s_msg || !tg_edit(s_msg, b, NULL)) {
-		s_msg = tg_send(b, NULL);
-	}
+	chat_say(b);
 	s_edit_at = esp_timer_get_time();
 }
 
@@ -90,8 +88,7 @@ static void on_progress(int pct)
 {
 	char b[320];
 
-	if (!s_msg || !tg_online() ||
-	    (pct >= 0 && esp_timer_get_time() - s_edit_at < 10 * 1000000LL)) {
+	if (pct >= 0 && esp_timer_get_time() - s_edit_at < 10 * 1000000LL) {
 		return;
 	}
 	if (pct < 0) {
@@ -99,9 +96,7 @@ static void on_progress(int pct)
 	} else {
 		snprintf(b, sizeof(b), "%s\n\n%s⏳ Заливаю… %d %%", s_from, node_prefix(), pct);
 	}
-	if (!tg_edit(s_msg, b, NULL)) {
-		s_msg = 0; /* связь пропала: дальше заливаем молча */
-	}
+	chat_say(b);
 	s_edit_at = esp_timer_get_time();
 }
 
@@ -110,28 +105,15 @@ static void on_lib(const char *text)
 	report(text);
 }
 
-/* Итог после WiFi OTA: домашняя сеть и Telegram возвращаются не сразу.
- * keep: не дошёл - бот пришлёт, когда вернётся связь. */
+/* keep: не дошёл - бот пришлёт, когда вернётся связь. */
 static void report_result(bool keep)
 {
 	EXT_RAM_BSS_ATTR static op_status_t st;
+	EXT_RAM_BSS_ATTR static char b[1700];
 
 	op_get_status(&st);
-	const bool shown = s_msg != 0;
-
-	for (int k = 0; k < 4; k++) {
-		report(st.res);
-		if (s_msg || !shown) {
-			break;
-		}
-		vTaskDelay(pdMS_TO_TICKS(5000));
-	}
-	if (keep && !s_msg && cfg()->tg) {
-		EXT_RAM_BSS_ATTR static char b[1700];
-
-		snprintf(b, sizeof(b), "%s\n\n%s", s_from, st.res);
-		outbox_add(b);
-	}
+	snprintf(b, sizeof(b), "%s\n\n%s", s_from, st.res);
+	chat_result(b, keep);
 }
 
 /* ---------- Задания ---------- */
@@ -161,10 +143,10 @@ static void job_task(void *arg)
 	const fw_info_t *fw = fw_store_get();
 	bool restart = false, quiet = false, wipe_flash = false, keep = false;
 
-	s_msg = 0;
+	chat_begin();
 	if (strcmp(s_job.act, "scan") == 0) {
-		report("🔍 Ищу узлы рядом…");
 		nodes_scan();
+		quiet = true; /* список уже на экране или странице, а отправка в чат его задержала бы */
 	} else if (strcmp(s_job.act, "release") == 0) {
 		op_status(-1, "🔍 Смотрю последний релиз…");
 		const char *err = release_fetch();
@@ -286,6 +268,7 @@ static void job_task(void *arg)
 		 (unsigned)uxTaskGetStackHighWaterMark(NULL));
 	if (restart) {
 		vTaskDelay(pdMS_TO_TICKS(3000)); /* страница успеет показать итог */
+		chat_flush(15000);
 		if (wipe_flash) {
 			cfg_wipe_flash();
 		}

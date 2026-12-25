@@ -555,7 +555,7 @@ void display_init(void)
 	}
 	s_dark = xSemaphoreCreateBinary();
 	/* Внутренней памяти мало, а во flash эта задача не ходит: её стек может лежать в PSRAM. */
-	if (xTaskCreatePinnedToCoreWithCaps(display_task, "display", 6144, NULL, 2, NULL, LCD_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
+	if (xTaskCreatePinnedToCoreWithCaps(display_task, "display", 6144, NULL, 7, NULL, LCD_CORE, MALLOC_CAP_SPIRAM) != pdPASS) {
 		ESP_LOGE(TAG, "не хватило памяти");
 	}
 }

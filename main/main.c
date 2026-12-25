@@ -9,6 +9,7 @@
 #include "board.h"
 #include "ble.h"
 #include "cfg.h"
+#include "chat.h"
 #include "display.h"
 #include "fw_store.h"
 #include "jrn.h"
@@ -85,6 +86,13 @@ static cJSON *link_row(cJSON *kb, const char *text, const char *url)
 }
 
 /* Итог поверх прежнего сообщения, а если его нет или правка не прошла - новым. */
+/* Сообщение о начале дела. Сначала экран: Telegram отвечает секунды. */
+static int begin(const char *text)
+{
+	op_status(-1, "%s", text);
+	return tg_send(text, NULL);
+}
+
 static void show(int msg, const char *text, cJSON *kb)
 {
 	cJSON *copy = msg ? cJSON_Duplicate(kb, true) : kb;
@@ -137,7 +145,7 @@ static void last_line(const target_t *t, char *out, size_t len)
 static void do_scan(void)
 {
 	EXT_RAM_BSS_ATTR static char text[4096];
-	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
+	int msg = begin("🔍 Ищу, около 10 секунд…");
 	int ready = nodes_scan();
 	cJSON *kb = NULL;
 
@@ -214,7 +222,7 @@ static void do_pick(int i)
 	int msg = 0;
 
 	if (!node_usable(t)) { /* компаньон: файл подбираем по плате, а её знает только он сам */
-		msg = tg_send("🔗 Подключаюсь к узлу и узнаю плату, до полуминуты…", NULL);
+		msg = begin("🔗 Подключаюсь к узлу и узнаю плату, до полуминуты…");
 		const char *err = nodes_learn(1u << i);
 
 		if (err) {
@@ -294,7 +302,7 @@ static void do_release(int i)
 
 	s_sel = i;
 	core_touch();
-	int msg = tg_send("🔍 Смотрю последний релиз…", NULL);
+	int msg = begin("🔍 Смотрю последний релиз…");
 	const char *err = release_fetch();
 
 	node_describe(t, name, sizeof(name), info, sizeof(info));
@@ -394,9 +402,9 @@ static void do_flash(int i)
 	core_touch(); /* второе нажатие той же кнопки не сработает */
 	s_sel = -1;
 	s_progress_at = esp_timer_get_time();
-	s_progress_msg = tg_send(node_get(i)->wifi
+	s_progress_msg = begin(node_get(i)->wifi
 		? "⏳ Ухожу на точку узла. Минуту-другую меня не будет на связи."
-		: "⏳ Подключаюсь по BLE…", NULL);
+		: "⏳ Подключаюсь по BLE…");
 	node_flash(i, on_progress, text, sizeof(text));
 	send_result(text);
 }
@@ -407,7 +415,7 @@ static void do_leave(int i)
 
 	core_touch();
 	s_sel = -1;
-	s_progress_msg = tg_send("↩️ Подключаюсь к узлу…", NULL);
+	s_progress_msg = begin("↩️ Подключаюсь к узлу…");
 	node_leave(i, on_progress, text, sizeof(text));
 	send_result(text);
 }
@@ -469,7 +477,7 @@ static void do_queue(bool all)
 	int msg = 0;
 
 	if (!release_count() && !net_local()) { /* без релиза выбор только из памяти */
-		msg = tg_send("🔍 Смотрю последний релиз…", NULL);
+		msg = begin("🔍 Смотрю последний релиз…");
 		release_fetch();
 	}
 	core_touch();
@@ -493,7 +501,7 @@ static void learn_queue(void)
 		mask |= s_q_on[i] && s_q_src[i] == BATCH_LEARN ? 1u << i : 0;
 	}
 	core_touch(); /* второе нажатие той же кнопки не сработает */
-	int msg = tg_send("🔗 Подключаюсь к отмеченным узлам, до полуминуты на каждый…", NULL);
+	int msg = begin("🔗 Подключаюсь к отмеченным узлам, до полуминуты на каждый…");
 	const char *err = nodes_learn(mask);
 
 	for (int i = 0; i < nodes_count(); i++) {
@@ -702,7 +710,7 @@ static void on_document(cJSON *doc)
 		return;
 	}
 	core_touch();
-	int msg = tg_send("⬇️ Скачиваю…", NULL);
+	int msg = begin("⬇️ Скачиваю…");
 	op_status(-1, "⬇️ Скачиваю %s…", name);
 
 	led_set(LED_DOWNLOAD);
@@ -721,7 +729,7 @@ static void do_release_file(int i)
 
 	core_touch();
 	snprintf(text, sizeof(text), "⬇️ Скачиваю %s…", f->name);
-	int msg = tg_send(text, NULL);
+	int msg = begin(text);
 
 	file_checked(msg, lib_fetch_release(i));
 	if (lib_note()[0]) {
@@ -781,7 +789,7 @@ static void do_save_all(void)
 	char text[640];
 
 	core_touch();
-	s_lib_msg = tg_send("🔍 Смотрю последний релиз…", NULL);
+	s_lib_msg = begin("🔍 Смотрю последний релиз…");
 	lib_save_all(on_lib, text, sizeof(text));
 	show(s_lib_msg, text, files_kb());
 }
@@ -789,7 +797,7 @@ static void do_save_all(void)
 /* Файлы релиза для сохранения, без привязки к узлу. */
 static void do_release_lib(void)
 {
-	int msg = tg_send("🔍 Смотрю последний релиз…", NULL);
+	int msg = begin("🔍 Смотрю последний релиз…");
 	const char *err = release_fetch();
 	char text[256], label[128], l[96];
 	cJSON *kb = NULL;
@@ -819,7 +827,7 @@ static void do_save_one(int k)
 		return;
 	}
 	snprintf(text, sizeof(text), "⬇️ Сохраняю в память %s…", f->name);
-	int msg = tg_send(text, NULL);
+	int msg = begin(text);
 	const char *err = lib_save_release(k);
 
 	snprintf(text, sizeof(text), "%s %s%s%s%s", err ? "❌" : "💾 Сохранено:", f->name, err ? ": " : "",
@@ -890,7 +898,7 @@ static bool on_lib_button(char act, int i)
 	case 'l':
 		if (s_sel >= 0 && i >= 0 && i < lib_count()) {
 			core_touch();
-			int msg = tg_send("💾 Достаю из памяти…", NULL);
+			int msg = begin("💾 Достаю из памяти…");
 
 			err = lib_load(i);
 			file_checked(msg, err);
@@ -912,7 +920,7 @@ static bool on_lib_button(char act, int i)
 
 static void do_check(void)
 {
-	int msg = tg_send("🔍 Проверяю обновления…", NULL);
+	int msg = begin("🔍 Проверяю обновления…");
 	const char *err = self_check(), *cur = esp_app_get_description()->version;
 	char text[192];
 	cJSON *kb = NULL;
@@ -939,7 +947,7 @@ static void do_self_release(void)
 	}
 	core_touch();
 	snprintf(text, sizeof(text), "⬇️ Обновляюсь до версии %s…", self_new());
-	int msg = tg_send(text, NULL);
+	int msg = begin(text);
 	const char *err = core_self_release();
 
 	if (err) {
@@ -1009,7 +1017,7 @@ static void do_wipe(void)
 	char text[256];
 
 	core_touch();
-	int msg = tg_send("🧹 Стираю всё, это займёт до минуты. Не выключай плату…", NULL);
+	int msg = begin("🧹 Стираю всё, это займёт до минуты. Не выключай плату…");
 	const char *err = lib_wipe();
 
 	if (!err && cfg_erase() != ESP_OK) {
@@ -1031,7 +1039,7 @@ static void do_ask(const char *question)
 {
 	EXT_RAM_BSS_ATTR static char answer[9000];
 	char text[256];
-	int msg = tg_send("🧠 Читаю документацию…", NULL);
+	int msg = begin("🧠 Читаю документацию…");
 
 	op_status(-1, "🧠 Отвечаю на вопрос в Telegram…");
 	const char *err = ai_ask(question, answer, sizeof(answer));
@@ -1509,6 +1517,7 @@ static void bot_task(void *arg)
 			vTaskDelay(pdMS_TO_TICKS(2000));
 			continue;
 		}
+		chat_save();
 		cJSON *b = cJSON_CreateObject(), *root;
 
 		cJSON_AddNumberToObject(b, "offset", (double)offset);
@@ -1720,6 +1729,7 @@ void app_main(void)
 		xTaskCreate(local_task, "local", 4096, NULL, 4, NULL);
 	}
 	if (cfg()->tg) {
+		chat_start();
 		xTaskCreate(bot_task, "bot", 16384, NULL, 5, NULL);
 #if CONFIG_ZU_BOARD_STICKS3
 		/* Во flash не пишет, поэтому стек может лежать в PSRAM. */
