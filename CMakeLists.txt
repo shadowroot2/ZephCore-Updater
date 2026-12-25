@@ -12,7 +12,7 @@ elseif(ZU_BOARD)
 endif()
 include($ENV{IDF_PATH}/tools/cmake/project.cmake)
 # Номер поднимать только при выпуске релиза, между релизами - прежний с пометкой -dev
-set(PROJECT_VER "1.5.1-dev")
+set(PROJECT_VER "1.6.0")
 project(${ZU_NAME})
 
 # Готовая прошивка с версией в имени: firmware/zephcore-updater-1.1.0.bin
