@@ -19,6 +19,7 @@ typedef struct {
 	uint32_t ble_pin;  /* PIN компаньонов, 6 цифр */
 	bool ai;           /* ИИ-помощник включён */
 	char ai_key[200];  /* ключ Gemini API */
+	uint8_t bright;    /* яркость экрана, 10..100 % */
 	bool verified; /* эти настройки уже работали */
 } cfg_t;
 
@@ -31,6 +32,7 @@ void cfg_set_verified(void);
 /* Помощник включён, и ключ есть. */
 bool cfg_ai(void);
 esp_err_t cfg_set_ai(bool on);
+esp_err_t cfg_set_bright(uint8_t pct);
 /* При следующем включении сразу открыть свою сеть, не ища роутер. Запрос разовый. */
 void cfg_request_solo(void);
 bool cfg_take_solo(void);

@@ -1,5 +1,6 @@
 #include "dl.h"
 #include "fw_store.h"
+#include "nodes.h"
 
 #include "esp_crt_bundle.h"
 #include "esp_http_client.h"
@@ -10,6 +11,8 @@ static const char *dl_once(const char *url, uint32_t size)
 {
 	static char buf[4096];
 	const char *err = NULL;
+	uint32_t got = 0;
+	int last = -1;
 	/* GitHub переадресует на подписанный адрес длиной около 1 КБ: буферы с запасом. */
 	esp_http_client_config_t cfg = {
 		.url = url, .timeout_ms = 20000, .crt_bundle_attach = esp_crt_bundle_attach,
@@ -51,6 +54,13 @@ static const char *dl_once(const char *url, uint32_t size)
 			err = "Связь оборвалась при скачивании";
 		} else if (fw_store_write(buf, n) != ESP_OK) {
 			err = "Ошибка записи во flash";
+		} else {
+			got += n;
+			const int pct = (int)((uint64_t)got * 100 / size);
+
+			if (pct != last) {
+				op_pct(last = pct);
+			}
 		}
 	}
 	esp_http_client_cleanup(c);

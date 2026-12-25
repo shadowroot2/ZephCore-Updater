@@ -250,14 +250,14 @@ static void add(char *out, size_t len, const char *fmt, ...)
 
 bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, size_t len)
 {
-	static char why[640];
+	static char why[640], notes[480];
 	char name[64], info[128], text[320];
 	int done = 0;
 	bool failed = false;
 
 	s_stop = false;
 	s_run = true;
-	why[0] = 0;
+	why[0] = notes[0] = 0;
 	for (; done < s_n && !s_stop; done++) {
 		node_describe(node_get(s_q[done].node), name, sizeof(name), info, sizeof(info));
 		snprintf(text, sizeof(text), "📋 Узел %d из %d: %s", done + 1, s_n, name);
@@ -271,6 +271,9 @@ bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, si
 			failed = true;
 		} else {
 			failed = !node_flash(s_q[done].node, cb, why, sizeof(why));
+			if (!failed && node_note()[0]) {
+				add(notes, sizeof(notes), "\n⚠️ %s: %s", name, node_note());
+			}
 		}
 		if (failed) {
 			break;
@@ -286,6 +289,10 @@ bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, si
 	for (int i = 0; i < s_n; i++) {
 		node_describe(node_get(s_q[i].node), name, sizeof(name), info, sizeof(info));
 		add(out, len, "\n%s %s", i < done ? "✅" : i == done && failed ? "❌" : "⏸", name);
+	}
+	utf8_clean_text(notes); /* могли разрезать букву пополам */
+	if (notes[0]) {
+		add(out, len, "\n\nПрошиты, но часы и advert не удались:%s", notes);
 	}
 	if (failed) {
 		add(out, len, "\n\n%s", why);

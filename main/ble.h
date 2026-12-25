@@ -16,6 +16,8 @@ typedef void (*ble_progress_fn)(int percent);
 void ble_init(void);
 /* Поиск загрузчиков и компаньонов, самые близкие первыми. */
 int ble_scan(ble_dev_t *out, int max, uint32_t ms);
+/* Сколько уже нашли, пока идёт поиск; -1 - не ищем. */
+int ble_scan_found(void);
 /* Что компаньон сообщил о себе по протоколу приложения. */
 typedef struct {
 	char board[41]; /* CONFIG_ZEPHCORE_BOARD_NAME: "T1000-E" */
@@ -31,7 +33,11 @@ const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *b
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress);
 /* Вывести загрузчик из DFU без прошивки: запустится старое приложение. */
 const char *ble_dfu_leave(const ble_dev_t *dev);
-/* Подождать запуска и проверить: true, если узел снова (или всё ещё) в загрузчике. */
-bool ble_dfu_came_back(const ble_dev_t *dev);
+/* Подождать запуска и проверить: true, если узел снова (или всё ещё) в загрузчике.
+ * app, если не NULL: сюда попадёт этот же узел, запустившийся компаньоном; не увидели - addr_type 0xFF. */
+bool ble_dfu_came_back(const ble_dev_t *dev, ble_dev_t *app);
+/* Компаньон после прошивки: выставить часы и отправить advert на всю сеть. app - из
+ * ble_dfu_came_back(). ver - его версия или "". NULL, если получилось всё. */
+const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, char *ver, uint32_t vlen);
 /* Версия загрузчика из последнего соединения или "". */
 const char *ble_dfu_bootloader(void);

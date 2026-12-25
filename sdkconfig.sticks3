@@ -2,3 +2,7 @@
 CONFIG_ZU_BOARD_STICKS3=y
 CONFIG_ESPTOOLPY_FLASHSIZE_8MB=y
 CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions-sticks3.csv"
+# Экран и меню занимают внутреннюю память, а стекам заданий нужна именно она:
+# длинные тексты и часть буферов WiFi держим в PSRAM
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
+CONFIG_SPIRAM_TRY_ALLOCATE_WIFI_LWIP=y

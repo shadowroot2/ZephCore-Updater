@@ -46,14 +46,14 @@ static void shot(const char *name, const ui_t *u)
 int main(int argc, char **argv)
 {
 	ui_t b = { .mode = UI_ROUTER, .tg = UI_TG_UP, .ssid = "HomeWiFi_5G", .addr = "http://192.168.1.105",
-		   .ver = "1.5.1-dev", .pct = -1, .batt = 82 }, u;
+		   .ver = "1.5.1-dev", .pct = -1, .found = -1, .batt = 82 }, u;
 
 	s_dir = argc > 1 ? argv[1] : NULL;
 	shot("01-router", &b);
 	u = b, u.mode = UI_LOCAL, u.clients = 1, u.batt = 12;
 	strcpy(u.ssid, "ZephCore Updater"), strcpy(u.pass, "zephcore"), strcpy(u.addr, "http://192.168.4.1");
 	shot("02-local", &u);
-	u.mode = UI_SETUP, u.usb = true;
+	u.mode = UI_SETUP, u.usb = u.charging = true;
 	strcpy(u.ssid, "ZephCore-Updater-Config");
 	shot("03-setup", &u);
 	u = b, u.mode = UI_CONNECTING;
@@ -98,5 +98,49 @@ int main(int argc, char **argv)
 	memset(u.ssid, 'S', 32), u.ssid[32] = 0;
 	u.mode = UI_LOCAL;
 	shot("24-ssid", &u);
+	/* Батарейка: пустая, полная, на зарядке, заряд неизвестен */
+	static const int LEVEL[] = { 0, 5, 15, 30, 60, 100, -1 };
+
+	for (int i = 0; i < 14; i++) {
+		char name[16];
+
+		u = b, u.batt = LEVEL[i % 7], u.usb = u.charging = i >= 7;
+		snprintf(name, sizeof(name), "50-batt-%02d", i);
+		shot(name, &u);
+	}
+	/* Поиск, скачивание, меню */
+	u = b, u.busy = true, u.job = UI_SCAN, u.found = 2, u.tick = 20;
+	strcpy(u.text, "🔍 Ищу узлы рядом, около 10 секунд…");
+	shot("30-scan", &u);
+	u.found = -1, u.job = UI_DOWNLOAD, u.pct = 63, u.usb = u.charging = true;
+	strcpy(u.text, "⬇️ Скачиваю xiao_nrf52840-repeater-OTA-cb056ec58.zip…");
+	shot("31-download", &u);
+	static ui_item_t it[8] = {
+		{ "Найти узлы", 0 }, { "Узлы рядом: 3", 0 }, { "Прошить несколько", 0 }, { "Прошивки в памяти: 8", 0 },
+		{ "Последний релиз", 0 }, { "Журнал: 12", 0 }, { "Обновлятор", 0 }, { "Закрыть", 0 } };
+	static ui_item_t nd[4] = { { "OTA: XIAO nRF52840 · 4F:2A", UI_DOT_GREEN }, { "OTA: Репитер балкон · RAK4631 · 11:22", UI_DOT_YELLOW },
+		{ "ShadoW T1000-E", UI_DOT_RED }, { "Искать снова", 0 } };
+	ui_menu_t m = { .title = "МЕНЮ", .items = it, .n = 8 };
+
+	u = b, u.menu = &m;
+	shot("40-menu", &u);
+	m.sel = 6;
+	shot("41-menu-down", &u);
+	m = (ui_menu_t){ .title = "УЗЛЫ РЯДОМ", .items = nd, .n = 4, .sel = 1 };
+	shot("42-nodes", &u);
+	for (u.tick = 0; u.tick < 300; u.tick++) { /* бегущая строка */
+		shot("43-nodes-moving", &u);
+	}
+	u.tick = 45;
+	shot("43-nodes-moving", &u);
+	static ui_item_t yn[2] = { { "Нет", 0 }, { "Да, залить", 0 } };
+	m = (ui_menu_t){ .title = "ТОЧНО?", .items = yn, .n = 2, .sel = 1, .note = "XIAO nRF52840 · репитер\nв Репитер балкон на крыше дома" };
+	shot("44-confirm", &u);
+	m.n = 1, m.sel = 0;
+	memset(m.note, 'Q', sizeof(m.note) - 1);
+	shot("45-note", &u);
+	u.busy = true, u.stopping = true, u.pct = 12, u.job = UI_FLASH;
+	strcpy(u.text, "📋 Узел 1 из 3: Репитер ⏳ Заливаю прошивку…");
+	shot("46-stopping", &u);
 	puts("ui: ок");
 }

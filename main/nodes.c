@@ -60,6 +60,21 @@ void op_status(int pct, const char *fmt, ...)
 	set_status(s_st.who, pct, text);
 }
 
+static int s_from, s_to = 100;
+
+void op_pct_range(int from, int to)
+{
+	s_from = from;
+	s_to = to;
+}
+
+void op_pct(int pct)
+{
+	xSemaphoreTake(s_mx, portMAX_DELAY);
+	s_st.pct = s_from + pct * (s_to - s_from) / 100;
+	xSemaphoreGive(s_mx);
+}
+
 void op_result(bool ok, const char *text)
 {
 	xSemaphoreTake(s_mx, portMAX_DELAY);
@@ -89,6 +104,7 @@ bool op_try(op_who_t who, uint32_t wait_ms)
 		return false;
 	}
 	set_status(who, -1, "");
+	op_pct_range(0, 100);
 	s_active = true;
 	return true;
 }
@@ -455,6 +471,7 @@ static void journal(const target_t *t, const char *board, const char *err)
 const char *node_stage(int pct)
 {
 	return pct == NODE_OTA ? "🔗 Подключаюсь к узлу и перевожу его в OTA, это до полутора минут…"
+	       : pct == NODE_HELLO ? "🕐 Выставляю компаньону часы и отправляю advert…"
 			       : "⏳ Готово, проверяю, запустился ли узел…";
 }
 
@@ -490,8 +507,17 @@ static const char *enter_ota(target_t *t, bool *touched)
 	return NULL;
 }
 
+static char s_note[200];
+
+const char *node_note(void) { return s_note; }
+
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 {
+	ble_dev_t app;
+	bool hello = false;
+	char ver[21] = "";
+
+	s_note[0] = 0;
 	target_t t = s_dev[i];
 	const char *err;
 	char node[96] = "";
@@ -529,13 +555,26 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 		if (!err) {
 			on_progress(NODE_CHECK);
 			led_set(LED_SCAN);
-			not_started = ble_dfu_came_back(&t.ble);
+			not_started = ble_dfu_came_back(&t.ble, &app);
+			/* Репитеры и серверы комнат по BLE не отвечают, это только для компаньонов. */
+			hello = !not_started && strstr(fw_store_get()->name, "-companion");
 		}
 	}
 	if (!err) {
 		s_dev[i].board[0] = 0; /* новая сборка может назвать плату иначе (M3 и M3-MAMA) */
 	}
 	utf8_clean(node);
+	if (hello) {
+		on_progress(NODE_HELLO);
+		const char *e = ble_comp_hello(&t.ble, &app, cfg()->ble_pin, ver, sizeof(ver));
+
+		if (e) { /* прошивка на месте, поэтому это не ошибка заливки */
+			ESP_LOGW(TAG, "после прошивки: %s", e);
+			snprintf(s_note, sizeof(s_note), "%s", e);
+			utf8_clean(s_note);
+		}
+		utf8_clean(ver);
+	}
 	journal(&t, node, err ? err : not_started ? "записано, но не запустилось" : NULL);
 	led_set(err || not_started ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "заливка: %s", err ? err : not_started ? "записано, но не запустилось" : "успех");
@@ -549,6 +588,9 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 		snprintf(out, len, "❌ %s%s%s\n\n%s", node, node[0] ? ": " : "", err,
 			 t.wifi ? "Точка узла осталась открытой: повтори или отправь stop ota."
 				: "Узел остался в DFU: нажми «Поиск устройств» и повтори.");
+	} else if (hello) {
+		snprintf(out, len, "✅ Залито, компаньон запустился%s%s.\n\n%s%s", ver[0] ? ", версия " : "", ver,
+			 s_note[0] ? "⚠️ Часы и advert: " : "🕐 Часы выставил, 📡 advert на всю сеть отправил.", s_note);
 	} else {
 		snprintf(out, len, "✅ Залито%s%s%s. Проверь версию через удалённый CLI.",
 			 node[0] ? " в " : "", node, t.wifi ? "" : ", узел вышел из режима OTA");
@@ -575,7 +617,7 @@ bool node_leave(int i, node_progress_fn cb, char *out, size_t len)
 	if (!err) {
 		on_progress(NODE_CHECK);
 		led_set(LED_SCAN);
-		back = ble_dfu_came_back(&t.ble);
+		back = ble_dfu_came_back(&t.ble, NULL);
 	}
 	led_set(err || back ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "возврат: %s", err ? err : back ? "снова в загрузчике" : "успех");

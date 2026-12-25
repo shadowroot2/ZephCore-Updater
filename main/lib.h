@@ -39,5 +39,8 @@ const char *lib_fetch_release(int k);
 const char *lib_save_release(int k);
 /* Что последнее скачивание из релиза сделало с прежними сборками. Начинается с пустой строки, "" - ничего. */
 const char *lib_note(void);
+/* Поместится ли загруженный список релиза целиком. need - сколько ещё качать, room - сколько места будет
+ * вместе с прежними сборками, которые он заменит. Байты. */
+bool lib_release_fits(uint32_t *need, uint32_t *room);
 /* Скачать весь последний релиз. out - итог для человека. */
 bool lib_save_all(lib_progress_fn cb, char *out, size_t len);

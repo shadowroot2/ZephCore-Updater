@@ -4,6 +4,7 @@
 #include "fw_store.h"
 
 #include <string.h>
+#include <time.h>
 
 #include "esp_log.h"
 #include "freertos/FreeRTOS.h"
@@ -45,7 +46,9 @@ typedef struct { uint8_t len, d[180]; } frame_t; /* кадр компаньон�
 
 /* app/CompanionProtocol.h */
 enum { CMD_DEVICE_QUERY = 0x16, CMD_RUN_CLI = 0x42, PKT_ERROR = 0x01, PKT_DEVICE_INFO = 0x0D,
-       PKT_CLI_REPLY = 0x1D, PROTO_CLI = 14 };
+       PKT_CLI_REPLY = 0x1D, PROTO_CLI = 14,
+       CMD_SET_TIME = 0x06, CMD_ADVERT = 0x07, PKT_OK = 0x00 };
+#define NO_ADDR 0xFF /* addr_type: узла в эфире не видели */
 
 static SemaphoreHandle_t s_sync, s_op, s_upd, s_enc;
 static QueueHandle_t s_notes, s_frames;
@@ -188,6 +191,10 @@ static int scan_event(struct ble_gap_event *ev, void *arg)
 	return 0;
 }
 
+static volatile bool s_scanning;
+
+int ble_scan_found(void) { return s_scanning ? s_found_n : -1; }
+
 int ble_scan(ble_dev_t *out, int max, uint32_t ms)
 {
 	struct ble_gap_disc_params p = { .itvl = 160, .window = 80, .passive = 0 };
@@ -195,12 +202,14 @@ int ble_scan(ble_dev_t *out, int max, uint32_t ms)
 	s_found = out;
 	s_found_n = 0;
 	s_found_max = max;
+	s_scanning = true;
 	int rc = OP(ble_gap_disc(s_own_addr, ms, &p, scan_event, NULL), ms + 3000);
 
 	if (rc != 0) {
 		ESP_LOGE(TAG, "поиск: %d", rc);
 		ble_gap_disc_cancel();
 	}
+	s_scanning = false;
 	for (int i = 1; i < s_found_n; i++) {
 		for (int j = i; j > 0 && out[j].rssi > out[j - 1].rssi; j--) {
 			ble_dev_t t = out[j];
@@ -702,14 +711,27 @@ const char *ble_dfu_leave(const ble_dev_t *dev)
 	return NULL;
 }
 
-bool ble_dfu_came_back(const ble_dev_t *dev)
+/* Загрузчик прибавляет к младшему байту MAC единицу (dfu_transport_ble.c: addr.addr[0] += 1). */
+static bool same_node(const ble_dev_t *app, const ble_dev_t *dfu)
+{
+	return memcmp(app->addr + 1, dfu->addr + 1, 5) == 0 &&
+	       (dfu->addr[0] == (uint8_t)(app->addr[0] + 1) || dfu->addr[0] == app->addr[0]);
+}
+
+bool ble_dfu_came_back(const ble_dev_t *dev, ble_dev_t *app)
 {
 	static ble_dev_t found[12];
 
+	if (app) {
+		app->addr_type = NO_ADDR;
+	}
 	vTaskDelay(pdMS_TO_TICKS(10000));
 	int n = ble_scan(found, 12, 6000);
 
 	for (int i = 0; i < n; i++) {
+		if (app && found[i].companion && !found[i].dfu && same_node(&found[i], dev)) {
+			*app = found[i];
+		}
 		if (found[i].dfu && memcmp(found[i].addr, dev->addr, 6) == 0) {
 			ESP_LOGW(TAG, "узел снова в загрузчике");
 			return true;
@@ -868,6 +890,16 @@ static int ask(const uint8_t *d, uint16_t len, uint8_t want, frame_t *f, uint32_
 	}
 }
 
+/* Команда, на которую узел отвечает только «ок» или ошибкой. У «ок» тип 0, как у молчания ask(). */
+static bool tell(const uint8_t *d, uint16_t len)
+{
+	static frame_t f;
+
+	xQueueReset(s_frames);
+	f.len = 0;
+	return ask(d, len, PKT_OK, &f, 10000) == PKT_OK && f.len > 0 && f.d[0] == PKT_OK;
+}
+
 /* Ответ: тип, версия протокола, 2 лимита, PIN (4), дата (12), плата (40), версия (20). */
 static const char *query(ble_comp_t *out)
 {
@@ -897,13 +929,6 @@ const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)
 	}
 	link_close();
 	return err;
-}
-
-/* Загрузчик прибавляет к младшему байту MAC единицу (dfu_transport_ble.c: addr.addr[0] += 1). */
-static bool same_node(const ble_dev_t *app, const ble_dev_t *dfu)
-{
-	return memcmp(app->addr + 1, dfu->addr + 1, 5) == 0 &&
-	       (dfu->addr[0] == (uint8_t)(app->addr[0] + 1) || dfu->addr[0] == app->addr[0]);
 }
 
 static const char *wait_dfu(const ble_dev_t *dev, ble_dev_t *dfu)
@@ -967,4 +992,48 @@ const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *b
 	}
 	link_close();
 	return err ? err : wait_dfu(dev, dfu);
+}
+
+const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, char *ver, uint32_t vlen)
+{
+	static ble_dev_t found[12];
+	ble_comp_t info = { 0 };
+
+	ver[0] = 0;
+	/* Первый запуск новой сборки бывает долгим: поищем ещё. */
+	for (int k = 0; k < 4 && app->addr_type == NO_ADDR; k++) {
+		int n = ble_scan(found, 12, 5000);
+
+		for (int i = 0; i < n; i++) {
+			if (found[i].companion && !found[i].dfu && same_node(&found[i], dfu)) {
+				*app = found[i];
+			}
+		}
+	}
+	if (app->addr_type == NO_ADDR) {
+		return "не вижу узел в эфире";
+	}
+	const char *err = comp_open(app, pin);
+
+	if (err) {
+		return err;
+	}
+	(void)query(&info); /* версия - только для сообщения */
+	snprintf(ver, vlen, "%s", info.ver);
+
+	const time_t now = time(NULL);
+	const uint32_t t = now > 1700000000 ? (uint32_t)now : 0; /* без интернета своих часов нет */
+	const uint8_t set[] = { CMD_SET_TIME, t, t >> 8, t >> 16, t >> 24 };
+	const uint8_t advert[] = { CMD_ADVERT, 1 }; /* 1 - на всю сеть, а не только соседям */
+	const bool time_ok = t && tell(set, sizeof(set));
+	/* Сначала часы: время уходит в сеть внутри advert. */
+	const bool sent = tell(advert, sizeof(advert));
+
+	link_close();
+	ESP_LOGI(TAG, "после прошивки: часы %s, advert %s", time_ok ? "ок" : "нет", sent ? "ок" : "нет");
+	return time_ok && sent ? NULL
+	       : !t ? (sent ? "advert отправил, а часы не выставил: сам не знаю время"
+			    : "не знаю время, и advert узел не принял")
+	       : sent ? "advert отправил, но часы узел не принял"
+	       : time_ok ? "часы выставил, но advert узел не принял" : "узел не принял ни часы, ни advert";
 }

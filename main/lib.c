@@ -524,6 +524,27 @@ const char *lib_save_release(int k)
 	return err;
 }
 
+bool lib_release_fits(uint32_t *need, uint32_t *room)
+{
+	*need = 0;
+	*room = s_free;
+	for (int k = 0; k < release_count(); k++) {
+		const rel_file_t *f = release_file(k);
+
+		if (lib_has(f->name, f->size)) {
+			continue;
+		}
+		*need += (f->size + 4095) & ~4095u; /* место выделяется блоками */
+		for (int i = 0; i < s_n; i++) {
+			if (s_files[i].rel && !s_files[i].star && strcmp(s_files[i].name, f->name) != 0 &&
+			    fw_same_line(s_files[i].name, f->name)) {
+				*room += s_files[i].size;
+			}
+		}
+	}
+	return *need <= *room;
+}
+
 bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 {
 	int saved = 0, had = 0;
@@ -534,6 +555,17 @@ bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 	op_status(-1, "🔍 Смотрю последний релиз…");
 	const char *err = s_ok ? release_fetch() : "Память прошивок недоступна", *bad = "";
 	int n = err ? 0 : release_count();
+	uint32_t need, room;
+
+	if (!err && !lib_release_fits(&need, &room)) {
+		led_set(LED_ERROR);
+		snprintf(out, len, "❌ Весь релиз не поместится: нужно %u КБ, есть %u КБ.\n"
+			 "Сохрани нужные файлы по одному или удали лишние.",
+			 (unsigned)(need / 1024), (unsigned)(room / 1024));
+		core_touch();
+		op_result(false, out);
+		return false;
+	}
 
 	led_set(LED_DOWNLOAD);
 	for (int k = 0; !err && k < n; k++) {
@@ -546,6 +578,7 @@ bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 		}
 		snprintf(text, sizeof(text), "⬇️ Сохраняю релиз, %d из %d\n%s", k + 1, n, f->name);
 		op_status(k * 100 / n, "%s", text);
+		op_pct_range(k * 100 / n, (k + 1) * 100 / n);
 		cb(text);
 		err = fetch(f);
 		if (err) {
@@ -554,6 +587,7 @@ bool lib_save_all(lib_progress_fn cb, char *out, size_t len)
 			saved++;
 		}
 	}
+	op_pct_range(0, 100);
 	led_set(err ? LED_ERROR : LED_OK);
 	lib_summary(sum, sizeof(sum));
 	strlcat(sum, lib_note(), sizeof(sum));

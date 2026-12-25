@@ -6,10 +6,14 @@
 void display_init(void) {}
 #else
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "cfg.h"
+#include "ble.h"
 #include "led.h"
+#include "menu.h"
 #include "net.h"
 #include "nodes.h"
 #include "portal.h"
@@ -31,6 +35,7 @@ void display_init(void) {}
 #include "esp_rom_crc.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
+#include "freertos/idf_additions.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
@@ -43,12 +48,12 @@ void display_init(void) {}
 #define PIN_BL   38
 #define PIN_SDA  47
 #define PIN_SCL  48
-#define PIN_KEY1 BOARD_BTN_GPIO
-#define PIN_KEY2 12
+#define PIN_KEY1 BOARD_MENU_GPIO
+#define PIN_KEY2 BOARD_BTN_GPIO
 #define PM1_ADDR 0x6E /* M5PM1: питание экрана, аккумулятор */
 
-#define STRIP_H   15  /* столько строк за одну передачу */
-#define BL_FULL   700 /* из 1023 */
+#define STRIP_H   5   /* столько строк за одну передачу */
+#define BL_MAX    1023
 #define BL_DIM    60
 #define BRIGHT_US (60 * 1000000LL) /* аккумулятор маленький, 250 мА·ч: потом приглушаем */
 
@@ -101,6 +106,8 @@ static esp_err_t power_on(void)
 	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x30, 0), TAG, "PM1");    /* GPIO2 - обычный вывод */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0, 0x04), TAG, "PM1");    /* на выход */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
+	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x03, 0), TAG, "PM1");    /* GPIO0 - вход: идёт ли зарядка */
+	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0x01, 0), TAG, "PM1");
 	return pm1_bits(0x11, 0, 0x04);                              /* включить */
 }
 
@@ -196,17 +203,52 @@ static int percent(int mv)
 	return 100;
 }
 
+/* Раз в две секунды. Под нагрузкой WiFi напряжение прыгает, поэтому показываем сглаженное. */
 static void read_power(ui_t *u)
 {
-	uint8_t v[4]; /* аккумулятор и вход USB, мВ, младший байт первый */
+	static int avg; /* мВ * 16 */
+	static int64_t logged;
+	static uint16_t hist[180]; /* напряжение без USB, раз в минуту: по нему сверяем таблицу */
+	static int hist_n;
+	uint8_t v[4], in = 1; /* аккумулятор и вход USB, мВ, младший байт первый */
 
 	if (pm1_read(0x22, v, sizeof(v)) != ESP_OK) {
-		u->batt = -1;
-		u->usb = false;
-		return;
+		return; /* разовый сбой: остаётся прежнее значение */
 	}
-	u->batt = percent(v[0] | v[1] << 8);
-	u->usb = (v[2] | v[3] << 8) > 4000;
+	const int mv = v[0] | v[1] << 8, vin = v[2] | v[3] << 8;
+	const bool usb = vin > 4000;
+
+	if (!avg || usb != u->usb) { /* зарядка сдвигает напряжение: начинаем заново */
+		avg = mv * 16;
+		u->batt = -1;
+		hist_n = usb ? hist_n : 0;
+	}
+	avg += mv - avg / 16;
+	u->usb = usb;
+	pm1_read(0x12, &in, 1); /* GPIO0 внизу - идёт зарядка */
+	u->charging = usb && !(in & 1);
+
+	const int pct = percent(avg / 16);
+
+	if (u->batt < 0 || abs(pct - u->batt) >= 2 || pct == 0 || pct == 100) {
+		u->batt = pct;
+	}
+	if (!logged || esp_timer_get_time() - logged > 60 * 1000000LL) {
+		logged = esp_timer_get_time();
+		ESP_LOGI(TAG, "аккумулятор %d мВ (сейчас %d), %d %%, USB %d мВ%s", avg / 16, mv,
+			 u->batt, vin, u->charging ? ", заряжается" : "");
+		/* Заданиям нужен цельный кусок под стек, см. job_start() */
+		ESP_LOGI(TAG, "внутренняя память: свободно %u, цельный кусок %u, минимум был %u",
+			 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+			 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+			 (unsigned)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
+		if (!usb && hist_n < (int)(sizeof(hist) / sizeof(hist[0]))) {
+			hist[hist_n++] = (uint16_t)(avg / 16);
+		}
+		for (int k = 0; usb && k < hist_n; k++) {
+			printf("%s%u%s", k ? " " : "без USB, мВ по минутам: ", hist[k], k == hist_n - 1 ? "\n" : "");
+		}
+	}
 }
 
 static void read_state(ui_t *u)
@@ -218,11 +260,21 @@ static void read_state(ui_t *u)
 	const bool busy = op_active();
 
 	op_get_status(&st);
+	/* Короткое нажатие - «назад» в меню, подсказку про удержание показываем не сразу. */
+	static int64_t held;
+
 	u->hold = (ui_hold_t)led_get_hold();
+	held = u->hold == UI_HOLD_NONE ? 0 : held ? held : esp_timer_get_time();
+	if (u->hold == UI_HOLD_PRESSED && esp_timer_get_time() - held < 400000) {
+		u->hold = UI_HOLD_NONE;
+	}
 	u->busy = busy;
 	u->clients = 0;
 	u->pass[0] = u->text[0] = 0;
 	u->pct = -1;
+	u->found = ble_scan_found();
+	u->stopping = menu_stopping();
+	u->job = led == LED_SCAN ? UI_SCAN : led == LED_DOWNLOAD ? UI_DOWNLOAD : led == LED_FLASH ? UI_FLASH : UI_WORK;
 	u->result = busy ? UI_NONE : led == LED_OK ? UI_OK : led == LED_ERROR ? UI_ERROR : UI_NONE;
 	if (busy) {
 		strlcpy(u->text, st.text, sizeof(u->text));
@@ -234,6 +286,13 @@ static void read_state(ui_t *u)
 		utf8_clean_text(u->text); /* могли разрезать букву пополам */
 	}
 
+	bool ok;
+
+	if (!busy && menu_result(&ok, u->text, sizeof(u->text))) {
+		u->result = ok ? UI_OK : UI_ERROR;
+	} else if (u->menu) { /* в меню итог уже видели */
+		u->result = UI_NONE;
+	}
 	if (led == LED_SETUP) {
 		u->mode = UI_SETUP;
 		u->busy = false;
@@ -274,31 +333,38 @@ static void display_task(void *arg)
 
 	now.batt = -1;
 	strlcpy(now.ver, esp_app_get_description()->version, sizeof(now.ver));
-	for (;; vTaskDelay(pdMS_TO_TICKS(100))) {
+	for (;; vTaskDelay(pdMS_TO_TICKS(50))) {
 		int64_t t = esp_timer_get_time();
 
-		if (first || t - power > 10 * 1000000LL) {
+		if (first || t - power > 2 * 1000000LL) {
 			read_power(&now);
 			power = t;
 		}
+		now.tick++;
+		now.menu = menu_lock(now.tick);
+		menu_unlock();
 		read_state(&now);
 		/* Заряд меняется сам по себе, экран из-за него не будим. */
 		last.batt = now.batt;
 		last.usb = now.usb;
+		last.charging = now.charging;
+		last.tick = now.tick;
 		if (first || memcmp(&now, &last, sizeof(now)) != 0 || now.busy ||
 		    gpio_get_level(PIN_KEY1) == 0 || gpio_get_level(PIN_KEY2) == 0) {
 			bright = t;
 		}
 		last = now;
 
+		now.menu = menu_lock(now.tick); /* пока рисуем, меню не меняется */
 		ui_render(&now, s_frame);
+		menu_unlock();
 		uint32_t c = esp_rom_crc32_le(0, (const uint8_t *)s_frame, UI_W * UI_H * 2);
 
 		if (first || c != crc) {
 			push();
 			crc = c;
 		}
-		int want = t - bright < BRIGHT_US ? BL_FULL : BL_DIM;
+		int want = t - bright < BRIGHT_US ? BL_MAX * menu_bright() / 100 : BL_DIM;
 
 		if (want != duty) {
 			backlight(want);
@@ -331,6 +397,9 @@ void display_init(void)
 		ESP_LOGE(TAG, "экран не завёлся: %s", esp_err_to_name(err));
 		return;
 	}
-	xTaskCreate(display_task, "display", 6144, NULL, 2, NULL);
+	/* Внутренней памяти мало, а во flash эта задача не ходит: её стек может лежать в PSRAM. */
+	if (xTaskCreateWithCaps(display_task, "display", 6144, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+		ESP_LOGE(TAG, "не хватило памяти");
+	}
 }
 #endif

@@ -7,7 +7,7 @@ python3 tools/mkfont.py 10x20.bdf > main/font10x20.h
 import sys
 
 want = {*range(0x20, 0x7F), *range(0x410, 0x450), 0x401, 0x451,
-        *map(ord, "«»·°№–—…•")}
+        *map(ord, "«»·°№–—…•↑↓")}
 glyphs, code, rows = {}, None, None
 for line in open(sys.argv[1], encoding="latin-1"):
     w = line.split()

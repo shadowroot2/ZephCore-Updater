@@ -13,6 +13,7 @@
 #include "jrn.h"
 #include "led.h"
 #include "lib.h"
+#include "menu.h"
 #include "net.h"
 #include "portal.h"
 #include "release.h"
@@ -22,6 +23,7 @@
 #include "web.h"
 
 #include "esp_app_desc.h"
+#include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_netif_sntp.h"
@@ -132,7 +134,7 @@ static void last_line(const target_t *t, char *out, size_t len)
 
 static void do_scan(void)
 {
-	static char text[4096];
+	EXT_RAM_BSS_ATTR static char text[4096];
 	int msg = tg_send("🔍 Ищу, около 10 секунд…", NULL);
 	int ready = nodes_scan();
 	cJSON *kb = NULL;
@@ -363,7 +365,7 @@ static void send_result(const char *text)
 /* Итоги, которые не дошли. Зовём, когда Telegram только что ответил. */
 static void send_outbox(bool back)
 {
-	static char text[3600];
+	EXT_RAM_BSS_ATTR static char text[3600];
 	static int tries;
 
 	tries = back ? 0 : tries;
@@ -415,7 +417,7 @@ static int s_q_src[MAX_DEV];
 
 static void show_queue(int msg)
 {
-	static char text[4096];
+	EXT_RAM_BSS_ATTR static char text[4096];
 	char name[64], info[128], label[128];
 	cJSON *kb = NULL;
 	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "%s\nЗалью по одному. "
@@ -538,7 +540,7 @@ static void on_batch(const char *text)
 
 static void run_queue(void)
 {
-	static char text[1536];
+	EXT_RAM_BSS_ATTR static char text[1536];
 	const char *err = NULL;
 
 	batch_clear();
@@ -592,7 +594,7 @@ static bool on_queue_button(char act, int i)
 
 static void do_log(void)
 {
-	static char text[4096];
+	EXT_RAM_BSS_ATTR static char text[4096];
 	char name[96], age[40];
 	int n = snprintf(text, sizeof(text), "📒 Журнал прошивок\n"), old = 0;
 	cJSON *kb = NULL;
@@ -729,7 +731,7 @@ static void do_release_file(int i)
 
 static void do_files(void)
 {
-	static char text[3600];
+	EXT_RAM_BSS_ATTR static char text[3600];
 	char sum[96];
 	cJSON *kb = NULL;
 
@@ -1025,7 +1027,7 @@ static void do_wipe(void)
 /* Вопрос по документации. Кнопки прежних сообщений остаются рабочими. */
 static void do_ask(const char *question)
 {
-	static char answer[9000];
+	EXT_RAM_BSS_ATTR static char answer[9000];
 	char text[256];
 	int msg = tg_send("🧠 Читаю документацию…", NULL);
 
@@ -1342,7 +1344,7 @@ static void auto_check(void)
 static void auto_release(void)
 {
 	static int64_t next;
-	static char text[1800];
+	EXT_RAM_BSS_ATTR static char text[1800];
 	char name[96];
 	bool fresh;
 
@@ -1622,6 +1624,7 @@ void app_main(void)
 	gpio_set_direction(BOOT_BUTTON, GPIO_MODE_INPUT);
 	gpio_set_pull_mode(BOOT_BUTTON, GPIO_PULLUP_ONLY);
 	nodes_init(); /* кнопка смотрит на замок */
+	menu_init();
 	display_init();
 	xTaskCreate(button_task, "button", 4096, NULL, 4, NULL);
 

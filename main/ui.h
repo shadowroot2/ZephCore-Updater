@@ -16,6 +16,23 @@ typedef enum {
 
 typedef enum { UI_NONE, UI_OK, UI_ERROR } ui_result_t;
 typedef enum { UI_TG_OFF, UI_TG_DOWN, UI_TG_UP } ui_tg_t;
+/* Чем занят обновлятор: своя шапка и полоса, пока процентов нет. */
+typedef enum { UI_WORK, UI_SCAN, UI_DOWNLOAD, UI_FLASH } ui_job_t;
+typedef enum { UI_DOT_NONE, UI_DOT_GREEN, UI_DOT_YELLOW, UI_DOT_RED } ui_dot_t;
+
+typedef struct {
+	char text[96];
+	uint8_t dot;    /* ui_dot_t */
+} ui_item_t;
+
+typedef struct {
+	char title[40];
+	char note[256]; /* пояснение над пунктами, может быть пустым */
+	const ui_item_t *items;
+	int n, sel;
+	unsigned since; /* tick, когда встали на этот пункт: длинная строка поедет не сразу */
+} ui_menu_t;
+
 typedef enum { UI_HOLD_NONE, UI_HOLD_PRESSED, UI_HOLD_AUTO, UI_HOLD_WIPE } ui_hold_t;
 
 typedef struct {
@@ -31,8 +48,14 @@ typedef struct {
 	bool busy;
 	char text[256]; /* что делается или чем кончилось */
 	int pct;        /* -1 - без процентов */
+	ui_job_t job;
+	int found;      /* сколько узлов уже нашли; -1 - не ищем */
+	bool stopping;  /* очередь остановится после этого узла */
+	const ui_menu_t *menu; /* NULL - меню закрыто */
 	int batt;       /* проценты; -1 - неизвестно */
-	bool usb;
+	bool usb;       /* питание от USB */
+	bool charging;  /* идёт зарядка: рядом с процентами молния */
+	unsigned tick;  /* растёт примерно 20 раз в секунду, двигает анимацию */
 } ui_t;
 
 /* px: UI_W * UI_H точек RGB565, старший байт первый, как ждёт экран. */

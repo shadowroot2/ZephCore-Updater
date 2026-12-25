@@ -42,6 +42,10 @@ typedef struct {
 	char res[1536];
 } op_status_t;
 void op_status(int pct, const char *fmt, ...) __attribute__((format(printf, 2, 3)));
+/* Доля текущего дела, 0..100: текст остаётся прежним. */
+void op_pct(int pct);
+/* Дело состоит из частей: 0..100 от op_pct() ложатся в этот отрезок. Сбрасывает op_try(). */
+void op_pct_range(int from, int to);
 void op_result(bool ok, const char *text);
 void op_get_status(op_status_t *out);
 
@@ -73,9 +77,11 @@ board_match_t node_match(const target_t *t);
 /* Подходит ли файл релиза с таким именем. */
 bool node_fits_name(const target_t *t, const char *file);
 
-/* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск, NODE_OTA - переводим в OTA */
+/* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск, NODE_OTA - переводим в OTA,
+ * NODE_HELLO - настраиваем компаньона после прошивки */
 #define NODE_CHECK (-1)
 #define NODE_OTA   (-2)
+#define NODE_HELLO (-3)
 const char *node_stage(int pct); /* текст для отрицательных pct */
 typedef void (*node_progress_fn)(int pct);
 /* Строка перед ходом работы, когда узлов несколько. Пустая - убрать. */
@@ -83,6 +89,8 @@ void node_set_prefix(const char *s);
 const char *node_prefix(void);
 /* Залить скачанный файл (компаньона сначала сам переведёт в OTA) / вывести из OTA. out - итог для человека. */
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
+/* Что не вышло после последней удачной заливки (часы, advert) или "". */
+const char *node_note(void);
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len);
 
 /* Файл записан в fw_store (или нет, тогда err): проверить. NULL, если годится. */

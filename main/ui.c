@@ -129,6 +129,8 @@ static void text(int x, int y, const char *s, int max, uint16_t color)
 	}
 }
 
+static int s_rows; /* сколько строк нарисовал последний wrap() */
+
 static void line(int row, const char *s, uint16_t color) { text(0, ROW(row), s, COLS, color); }
 
 /* Перенос по словам, не больше rows строк. */
@@ -136,6 +138,7 @@ static void wrap(int row, int rows, const char *s, uint16_t color)
 {
 	char out[COLS * 4 + 1];
 
+	s_rows = 0;
 	for (int end = row + rows; row < end; row++) {
 		const char *p = s, *cut = NULL, *resume = NULL;
 		size_t o = 0, o_cut = 0;
@@ -148,6 +151,7 @@ static void wrap(int row, int rows, const char *s, uint16_t color)
 		if (!c) {
 			return;
 		}
+		s_rows++;
 		if (row == end - 1) { /* последняя строка: остаток с многоточием */
 			static char rest[256];
 
@@ -196,20 +200,55 @@ static void wrap(int row, int rows, const char *s, uint16_t color)
 	}
 }
 
+static void bolt(int x, int y, uint16_t color)
+{
+	static const uint8_t B[] = { 0x06, 0x0C, 0x18, 0x30, 0x7E, 0x0C, 0x18, 0x30, 0x60, 0x40 };
+
+	for (int r = 0; r < (int)sizeof(B); r++) {
+		for (int b = 0; b < 8; b++) {
+			if (B[r] & 0x80 >> b) {
+				fill(x + b, y + r, 1, 1, color);
+			}
+		}
+	}
+}
+
+#define BATT_W 54 /* помещаются молния и "100%" */
+
+/* Батарейка: заливка по уровню, проценты поверх, при зарядке ещё и молния. */
+static void battery(const ui_t *u)
+{
+	const int x = UI_W - 4 - 3 - BATT_W, y = 2, h = BAR - 4, in = BATT_W - 4;
+	const int pct = u->batt > 100 ? 100 : u->batt;
+	const bool charge = u->charging && pct >= 0;
+	char b[8] = "USB";
+
+	if (pct < 0 && !u->usb) {
+		return; /* заряд пока неизвестен */
+	}
+	fill(x, y, BATT_W, h, WHITE);
+	fill(x + BATT_W, y + 6, 3, h - 12, WHITE);
+	fill(x + 2, y + 2, in, h - 4, BLACK);
+	if (pct >= 0) {
+		snprintf(b, sizeof(b), "%d%%", pct);
+		fill(x + 2, y + 2, in * pct / 100, h - 4,
+		     pct <= 15 ? RGB(200, 30, 30) : pct <= 35 ? RGB(170, 105, 0) : RGB(0, 135, 60));
+	}
+	const int n = (int)strlen(b), w = n * FONT_W + (charge ? 9 : 0);
+	int tx = x + (BATT_W - w) / 2;
+
+	if (charge) {
+		bolt(tx, y + 6, YELLOW);
+		tx += 9;
+	}
+	text(tx, y + 1, b, n, WHITE);
+}
+
 static void bar(const ui_t *u, const char *title, uint16_t color)
 {
-	char b[8] = "";
-
 	fill(0, 0, UI_W, BAR, color);
-	if (u->usb) {
-		strcpy(b, "USB");
-	} else if (u->batt >= 0) {
-		snprintf(b, sizeof(b), "%d%%", u->batt > 100 ? 100 : u->batt);
-	}
-	int n = (int)strlen(b);
-
-	text(4, 3, title, COLS - 1 - n, WHITE);
-	text(UI_W - 4 - n * FONT_W, 3, b, n, !u->usb && u->batt <= 15 ? YELLOW : WHITE);
+	text(4, 3, title, (UI_W - 4 - BATT_W - 10) / FONT_W, WHITE);
+	battery(u);
 }
 
 static void progress(int pct)
@@ -223,6 +262,89 @@ static void progress(int pct)
 	text(UI_W - 4 - (int)strlen(b) * FONT_W, 107, b, 4, WHITE);
 }
 
+/* Сколько осталось, неизвестно: отрезок бегает туда и обратно. */
+static void sweep(unsigned tick, uint16_t color)
+{
+	const int run = UI_W - 8 - 50, p = (int)(tick * 5 % (2 * run));
+
+	fill(4, 108, UI_W - 8, 18, DARK);
+	fill(4 + (p < run ? p : 2 * run - p), 108, 50, 18, color);
+}
+
+/* Пункт под курсором длиннее строки: стоит секунду, едет, стоит, начинает сначала. */
+static void moving(int x, int y, const char *s, int max, unsigned t, uint16_t color)
+{
+	const int extra = width(s) - max;
+	int skip = 0;
+
+	if (extra > 0) {
+		const unsigned hold = 20, step = 4, total = 2 * hold + extra * step;
+
+		t %= total;
+		skip = t < hold ? 0 : t > hold + extra * step ? extra : (int)((t - hold) / step);
+	}
+	while (skip-- > 0) {
+		next_shown(&s);
+	}
+	/* text() поставил бы многоточие: ограничиваем самой строкой. */
+	char cut[96];
+	const char *e = s;
+
+	for (int i = 0; i < max && next_shown(&e); i++) {
+	}
+	snprintf(cut, sizeof(cut), "%.*s", (int)(e - s), s);
+	text(x, y, cut, max, color);
+}
+
+static void menu(const ui_t *u)
+{
+	static const uint16_t DOT[] = { BLACK, RGB(0, 210, 90), YELLOW, RGB(240, 60, 60) };
+	const ui_menu_t *m = u->menu;
+	char b[24] = "";
+	int row = 0;
+
+	if (m->n > 1) {
+		snprintf(b, sizeof(b), "%d/%d", m->sel + 1, m->n);
+	}
+	fill(0, 0, UI_W, BAR, BLUE);
+	text(4, 3, m->title, COLS - 1 - (int)strlen(b), WHITE);
+	text(UI_W - 4 - (int)strlen(b) * FONT_W, 3, b, 8, WHITE);
+
+	if (m->note[0]) { /* пунктам оставляем хотя бы две строки, если их столько есть */
+		const int max = 4 - (m->n > 1 ? 2 : m->n);
+
+		wrap(0, max, m->note, GREY);
+		row = s_rows;
+	}
+	const int rows = 4 - row, top = m->sel >= rows ? m->sel - rows + 1 : 0;
+
+	for (int i = top; i < m->n && i < top + rows; i++, row++) {
+		const ui_item_t *it = &m->items[i];
+		const int x = it->dot ? 14 : 2, max = (UI_W - x) / FONT_W;
+
+		if (i == m->sel) {
+			fill(0, ROW(row) - 1, UI_W, 21, RGB(40, 60, 110));
+			moving(x, ROW(row), it->text, max, u->tick - m->since, WHITE);
+		} else {
+			text(x, ROW(row), it->text, max, GREY);
+		}
+		if (it->dot) {
+			fill(3, ROW(row) + 6, 7, 7, DOT[it->dot]);
+		}
+	}
+	text(15, ROW(4), "1: ↓  2: ↑  держи: ок", 21, RGB(90, 110, 160));
+}
+
+static void version(const ui_t *u)
+{
+	char b[24];
+
+	snprintf(b, sizeof(b), "v%s", u->ver);
+	const int n = width(b);
+
+	text(UI_W - 2 - n * FONT_W, UI_H - FONT_H - 1, b, n, GREY);
+}
+
 void ui_render(const ui_t *u, uint16_t *px)
 {
 	static const struct { const char *title; uint16_t color; } MODE[] = {
@@ -231,6 +353,11 @@ void ui_render(const ui_t *u, uint16_t *px)
 		[UI_ROUTER] = { "РОУТЕР", GREEN },
 		[UI_LOCAL] = { "АВТОНОМНО", CYAN },
 		[UI_NODE] = { "СЕТЬ УЗЛА", VIOLET },
+	}, JOB[] = {
+		[UI_WORK] = { NULL, VIOLET },
+		[UI_SCAN] = { "ПОИСК", BLUE },
+		[UI_DOWNLOAD] = { "СКАЧИВАНИЕ", CYAN },
+		[UI_FLASH] = { "ЗАЛИВКА", VIOLET },
 	};
 	char b[64];
 
@@ -254,15 +381,34 @@ void ui_render(const ui_t *u, uint16_t *px)
 		return;
 	}
 
-	bar(u, u->result == UI_OK ? "ГОТОВО" : u->result == UI_ERROR ? "ОШИБКА" : MODE[u->mode].title,
-	    u->result == UI_OK ? GREEN : u->result == UI_ERROR ? RED : MODE[u->mode].color);
+	if (u->busy && u->text[0]) {
+		const bool own = JOB[u->job].title != NULL;
 
-	if (u->text[0] && (u->busy || u->result != UI_NONE)) {
-		wrap(0, u->pct >= 0 ? 3 : 5, u->text, WHITE);
+		bar(u, u->stopping ? "ОСТАНОВЛЮСЬ" : own ? JOB[u->job].title : MODE[u->mode].title,
+		    u->stopping ? AMBER : own ? JOB[u->job].color : MODE[u->mode].color);
+		wrap(0, u->found >= 0 ? 2 : 3, u->text, WHITE);
+		if (u->found >= 0) {
+			snprintf(b, sizeof(b), "Найдено: %d", u->found);
+			line(2, b, AQUA);
+		}
 		if (u->pct >= 0) {
 			progress(u->pct);
+		} else {
+			sweep(u->tick, JOB[u->job].color);
 		}
 		return;
+	}
+	if (u->result != UI_NONE) {
+		bar(u, u->result == UI_OK ? "ГОТОВО" : "ОШИБКА", u->result == UI_OK ? GREEN : RED);
+		if (u->text[0]) {
+			wrap(0, 5, u->text, WHITE);
+			return;
+		}
+	} else if (u->menu) {
+		menu(u);
+		return;
+	} else {
+		bar(u, MODE[u->mode].title, MODE[u->mode].color);
 	}
 
 	switch (u->mode) {
@@ -298,6 +444,5 @@ void ui_render(const ui_t *u, uint16_t *px)
 		line(0, u->ssid, WHITE);
 		break;
 	}
-	snprintf(b, sizeof(b), "v%s", u->ver);
-	line(4, b, GREY);
+	version(u);
 }

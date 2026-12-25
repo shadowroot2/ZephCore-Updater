@@ -12,6 +12,8 @@
 #include "cJSON.h"
 #include "cfg.h"
 #include "esp_app_desc.h"
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
 #include "esp_netif.h"
@@ -70,7 +72,7 @@ static int64_t s_edit_at;
 
 static void report(const char *text)
 {
-	static char b[1700]; /* задание одно, сообщение тоже */
+	EXT_RAM_BSS_ATTR static char b[1700]; /* задание одно, сообщение тоже */
 
 	/* Без связи не пробуем: ожидание ответа задержало бы заливку. */
 	if (!cfg()->tg || !tg_online()) {
@@ -112,7 +114,7 @@ static void on_lib(const char *text)
  * keep: не дошёл - бот пришлёт, когда вернётся связь. */
 static void report_result(bool keep)
 {
-	static op_status_t st;
+	EXT_RAM_BSS_ATTR static op_status_t st;
 
 	op_get_status(&st);
 	const bool shown = s_msg != 0;
@@ -125,7 +127,7 @@ static void report_result(bool keep)
 		vTaskDelay(pdMS_TO_TICKS(5000));
 	}
 	if (keep && !s_msg && cfg()->tg) {
-		static char b[1700];
+		EXT_RAM_BSS_ATTR static char b[1700];
 
 		snprintf(b, sizeof(b), "%s\n\n%s", s_from, st.res);
 		outbox_add(b);
@@ -154,7 +156,7 @@ static uint32_t node_mask(const char *s)
 
 static void job_task(void *arg)
 {
-	static char out[1536];
+	EXT_RAM_BSS_ATTR static char out[1536];
 	char name[64], info[128];
 	const fw_info_t *fw = fw_store_get();
 	bool restart = false, quiet = false, wipe_flash = false, keep = false;
@@ -300,6 +302,8 @@ static const char *job_start(const char *act, int i)
 	s_job.i = i;
 	core_touch(); /* старые кнопки бота и страницы больше не действуют */
 	if (xTaskCreate(job_task, "webjob", 12288, NULL, 5, NULL) != pdPASS) {
+		ESP_LOGE(TAG, "%s: нет куска памяти под стек, самый большой %u", act,
+			 (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT));
 		op_end();
 		return "Не хватило памяти, попробуй ещё раз";
 	}
@@ -508,7 +512,7 @@ static void lib_json(cJSON *j)
 
 static esp_err_t state_get(httpd_req_t *r)
 {
-	static op_status_t st; /* сервер работает в одной задаче */
+	EXT_RAM_BSS_ATTR static op_status_t st; /* сервер работает в одной задаче */
 	static const char *const WHO[] = { "", "tg", "web", "btn" };
 
 	if (!authed(r)) {
@@ -672,6 +676,30 @@ static const char *check_job(const char *act, int i, const char *text)
 	return "Неизвестное действие";
 }
 
+static const char *start_checked(op_who_t who, const char *from, const char *act, int i, const char *text,
+				 uint32_t gen)
+{
+	const char *err;
+
+	if (!op_try(who, 1500)) {
+		return "Обновлятор занят, дождись конца работы";
+	}
+	err = gen != core_gen() ? "Список или файл изменился, посмотри и нажми ещё раз"
+				: check_job(act, i, text);
+	if (err) {
+		op_end();
+		return err;
+	}
+	strlcpy(s_job.text, text, sizeof(s_job.text));
+	s_from = from;
+	return job_start(act, i);
+}
+
+const char *web_menu_job(const char *act, int i, const char *text, uint32_t gen)
+{
+	return start_checked(OP_BTN, "📟 С экрана обновлятора", act, i, text, gen);
+}
+
 static esp_err_t do_post(httpd_req_t *r)
 {
 	if (!authed(r)) {
@@ -682,20 +710,9 @@ static esp_err_t do_post(httpd_req_t *r)
 	const char *err, *act = str(j, "act"), *text = str(j, "text");
 
 	take_time(j);
-	if (!op_try(OP_WEB, 1500)) {
-		err = "Обновлятор занят, дождись конца работы";
-	} else {
-		err = !cJSON_IsNumber(gen) || (uint32_t)gen->valuedouble != core_gen()
-			      ? "Список или файл изменился, посмотри и нажми ещё раз"
-			      : check_job(act, idx, text);
-		if (err) {
-			op_end();
-		} else {
-			strlcpy(s_job.text, text, sizeof(s_job.text));
-			s_from = "🌐 С веб-страницы";
-			err = job_start(act, idx);
-		}
-	}
+	/* Без номера состояния не начинаем. */
+	err = start_checked(OP_WEB, "🌐 С веб-страницы", act, idx, text,
+			    cJSON_IsNumber(gen) ? (uint32_t)gen->valuedouble : ~core_gen());
 	cJSON_Delete(j);
 	return send_err(r, err);
 }

@@ -27,6 +27,7 @@ bool cfg_load(void)
 	memset(&s_cfg, 0, sizeof(s_cfg));
 	strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
 	s_cfg.ble_pin = BLE_PIN_DEFAULT;
+	s_cfg.bright = 70;
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
@@ -44,6 +45,7 @@ bool cfg_load(void)
 	}
 	get_str(h, "aikey", s_cfg.ai_key, sizeof(s_cfg.ai_key));
 	nvs_get_u8(h, "ai", &ai);
+	nvs_get_u8(h, "bright", &s_cfg.bright);
 	nvs_get_u32(h, "blepin", &s_cfg.ble_pin); /* нет ключа - остаётся прежнее значение */
 	s_cfg.ai = ai && s_cfg.ai_key[0];
 	nvs_get_i64(h, "admin", &s_cfg.admin);
@@ -113,6 +115,25 @@ esp_err_t cfg_set_ai(bool on)
 	nvs_close(h);
 	if (err == ESP_OK) {
 		s_cfg.ai = on;
+	}
+	return err;
+}
+
+esp_err_t cfg_set_bright(uint8_t pct)
+{
+	nvs_handle_t h;
+	esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+
+	if (err != ESP_OK) {
+		return err;
+	}
+	err = nvs_set_u8(h, "bright", pct);
+	if (err == ESP_OK) {
+		err = nvs_commit(h);
+	}
+	nvs_close(h);
+	if (err == ESP_OK) {
+		s_cfg.bright = pct;
 	}
 	return err;
 }

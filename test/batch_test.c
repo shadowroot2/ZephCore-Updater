@@ -61,6 +61,9 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 	jrn_add(dev[i].ble.addr, 1, "RAK4631 · 00:01", cur.name, ok ? NULL : "обрыв");
 	return ok;
 }
+static const char *note = "";
+const char *node_note(void) { return note; }
+void utf8_clean_text(char *s) { (void)s; }
 static void say(const char *t) { (void)t; }
 static void node(int i, const char *boot, bool dfu)
 { memset(&dev[i], 0, sizeof(dev[i])); dev[i].ble.addr[0] = i + 1; dev[i].ble.dfu = dfu; strcpy(dev[i].ble.name, boot); }
@@ -186,6 +189,13 @@ int main(void)
 	assert(flashed == 1 && strstr(out, "прошито 1 из 2") && strstr(out, "по просьбе"));
 	batch_stop(); /* вне работы ничего не значит */
 	assert(!batch_parse("0:0") && batch_run(NULL, say, out, sizeof(out)));
+
+	/* Прошито, но часы и advert не удались: очередь удачная, предупреждение видно. */
+	note = "advert узел не принял";
+	assert(!batch_parse("0:0") && batch_run(NULL, say, out, sizeof(out)));
+	assert(strstr(out, "прошито 1 из 1") && strstr(out, "⚠️ Узел 1: advert узел не принял"));
+	note = "";
+	assert(!batch_parse("0:0") && batch_run(NULL, say, out, sizeof(out)) && !strstr(out, "⚠️"));
 
 	/* Самый длинный итог не выходит за буфер. */
 	assert(!batch_parse("0:0") && batch_run(NULL, say, out, 40) && strlen(out) < 40);

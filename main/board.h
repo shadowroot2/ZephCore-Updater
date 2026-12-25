@@ -3,8 +3,9 @@
 #include "sdkconfig.h"
 
 #if CONFIG_ZU_BOARD_STICKS3
-#define BOARD_BTN_GPIO   11
-#define BOARD_BTN        "KEY1"
+#define BOARD_BTN_GPIO   12 /* автопрошивка и сброс, коротко - назад в меню */
+#define BOARD_BTN        "KEY2"
+#define BOARD_MENU_GPIO  11 /* KEY1, синяя: меню на экране */
 #define BOARD_SETUP_SIGN "на экране появится «НАСТРОЙКА»"
 #else
 #define BOARD_BTN_GPIO   0
