@@ -2,9 +2,13 @@
 
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
+#include "esp_attr.h"
+#include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_timer.h"
 #include "esp_random.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
@@ -98,6 +102,10 @@ void op_get_status(op_status_t *out)
 	xSemaphoreGive(s_mx);
 }
 
+static volatile int64_t s_used_at;
+
+int64_t op_used_us(void) { return s_used_at; }
+
 bool op_try(op_who_t who, uint32_t wait_ms)
 {
 	if (!xSemaphoreTake(s_op, pdMS_TO_TICKS(wait_ms))) {
@@ -106,6 +114,9 @@ bool op_try(op_who_t who, uint32_t wait_ms)
 	set_status(who, -1, "");
 	op_pct_range(0, 100);
 	s_active = true;
+	if (who != OP_SYS) {
+		s_used_at = esp_timer_get_time();
+	}
 	return true;
 }
 

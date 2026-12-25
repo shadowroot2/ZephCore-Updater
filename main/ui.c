@@ -5,6 +5,7 @@
 #include <string.h>
 
 #include "font10x20.h"
+#include "qrcodegen.h"
 
 #define RGB(r, g, b) ((uint16_t)(((r) & 0xF8) << 8 | ((g) & 0xFC) << 3 | (b) >> 3))
 #define BLACK  RGB(0, 0, 0)
@@ -296,6 +297,51 @@ static void moving(int x, int y, const char *s, int max, unsigned t, uint16_t co
 	text(x, y, cut, max, color);
 }
 
+void ui_wifi_qr(char *out, size_t len, const char *ssid, const char *pass)
+{
+	const char *part[] = { "WIFI:T:WPA;S:", ssid, ";P:", pass, ";;" };
+	size_t n = 0;
+
+	for (int i = 0; i < 5; i++) {
+		for (const char *c = part[i]; *c && n + 2 < len; c++) {
+			if (i % 2 && strchr("\\;,:\"", *c)) {
+				out[n++] = '\\';
+			}
+			out[n++] = *c;
+		}
+	}
+	out[n] = 0;
+}
+
+/* QR слева во всю высоту, пояснения справа. */
+static void qr(const char *s, const char *const *hint, int n)
+{
+	enum { MAX_VER = 10 };
+	static uint8_t code[qrcodegen_BUFFER_LEN_FOR_VERSION(MAX_VER)], tmp[sizeof(code)];
+	static char cur[UI_QR];
+	static bool ok;
+
+	if (strcmp(cur, s) != 0) { /* считаем один раз, а не в каждом кадре */
+		snprintf(cur, sizeof(cur), "%s", s);
+		ok = qrcodegen_encodeText(s, tmp, code, qrcodegen_Ecc_LOW, 1, MAX_VER, qrcodegen_Mask_AUTO, true);
+	}
+	fill(0, 0, UI_H, UI_H, WHITE);
+	if (ok) {
+		const int size = qrcodegen_getSize(code), k = UI_H / (size + 4), at = (UI_H - size * k) / 2;
+
+		for (int y = 0; y < size; y++) {
+			for (int x = 0; x < size; x++) {
+				if (qrcodegen_getModule(code, x, y)) {
+					fill(at + x * k, at + y * k, k, k, BLACK);
+				}
+			}
+		}
+	}
+	for (int i = 0; i < n; i++) {
+		text(UI_H + 4, 3 + i * 22, hint[i], (UI_W - UI_H - 4) / FONT_W, i ? GREY : WHITE);
+	}
+}
+
 static void menu(const ui_t *u)
 {
 	static const uint16_t DOT[] = { BLACK, RGB(0, 210, 90), YELLOW, RGB(240, 60, 60) };
@@ -303,6 +349,13 @@ static void menu(const ui_t *u)
 	char b[24] = "";
 	int row = 0;
 
+	if (m->qr) {
+		const char *hint[] = { m->items[m->sel].text, "наведи", "камеру", "", "синяя:",
+				       m->sel < m->n - 1 ? "ещё код" : "закрыть" };
+
+		qr(m->qr[m->sel], hint, sizeof(hint) / sizeof(hint[0]));
+		return;
+	}
 	if (m->n > 1) {
 		snprintf(b, sizeof(b), "%d/%d", m->sel + 1, m->n);
 	}
@@ -354,7 +407,7 @@ void ui_render(const ui_t *u, uint16_t *px)
 		[UI_LOCAL] = { "АВТОНОМНО", CYAN },
 		[UI_NODE] = { "СЕТЬ УЗЛА", VIOLET },
 	}, JOB[] = {
-		[UI_WORK] = { NULL, VIOLET },
+		[UI_WORK] = { "РАБОТАЮ", VIOLET },
 		[UI_SCAN] = { "ПОИСК", BLUE },
 		[UI_DOWNLOAD] = { "СКАЧИВАНИЕ", CYAN },
 		[UI_FLASH] = { "ЗАЛИВКА", VIOLET },
@@ -364,6 +417,12 @@ void ui_render(const ui_t *u, uint16_t *px)
 	s_px = px;
 	fill(0, 0, UI_W, UI_H, BLACK);
 
+	if (u->sleeping) {
+		bar(u, "СОН", DARK);
+		line(1, "Нажми синюю кнопку,", WHITE);
+		line(2, "чтобы проснуться", WHITE);
+		return;
+	}
 	if (u->hold != UI_HOLD_NONE) {
 		if (u->hold == UI_HOLD_PRESSED) {
 			bar(u, "КНОПКА", DARK);
@@ -381,11 +440,14 @@ void ui_render(const ui_t *u, uint16_t *px)
 		return;
 	}
 
-	if (u->busy && u->text[0]) {
-		const bool own = JOB[u->job].title != NULL;
+	if (u->qr[0]) {
+		static const char *const HINT[] = { "WiFi для", "настройки", "", "наведи", "камеру", "KEY1:текст" };
 
-		bar(u, u->stopping ? "ОСТАНОВЛЮСЬ" : own ? JOB[u->job].title : MODE[u->mode].title,
-		    u->stopping ? AMBER : own ? JOB[u->job].color : MODE[u->mode].color);
+		qr(u->qr, HINT, sizeof(HINT) / sizeof(HINT[0]));
+		return;
+	}
+	if (u->busy && u->text[0]) {
+		bar(u, u->stopping ? "ОСТАНОВЛЮСЬ" : JOB[u->job].title, u->stopping ? AMBER : JOB[u->job].color);
 		wrap(0, u->found >= 0 ? 2 : 3, u->text, WHITE);
 		if (u->found >= 0) {
 			snprintf(b, sizeof(b), "Найдено: %d", u->found);
@@ -408,7 +470,7 @@ void ui_render(const ui_t *u, uint16_t *px)
 		menu(u);
 		return;
 	} else {
-		bar(u, MODE[u->mode].title, MODE[u->mode].color);
+		bar(u, u->mode == UI_SETUP ? "НАСТРОЙКА KEY1:QR" : MODE[u->mode].title, MODE[u->mode].color);
 	}
 
 	switch (u->mode) {
@@ -435,6 +497,10 @@ void ui_render(const ui_t *u, uint16_t *px)
 		line(2, u->tg == UI_TG_UP ? "Telegram: на связи"
 			: u->tg == UI_TG_DOWN ? "Telegram: нет связи" : "Telegram: выключен",
 		     u->tg == UI_TG_DOWN ? YELLOW : u->tg == UI_TG_UP ? WHITE : GREY);
+		if (u->outdated) {
+			snprintf(b, sizeof(b), "Новые прошивки: %d", u->outdated);
+			line(3, b, YELLOW);
+		}
 		break;
 	case UI_CONNECTING:
 		line(0, u->ssid, WHITE);

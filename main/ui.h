@@ -1,6 +1,7 @@
 #pragma once
 /* Картинка для экрана 240x135. Без зависимостей от ESP-IDF: тестируется на Маке. */
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 
 #define UI_W 240
@@ -18,6 +19,7 @@ typedef enum { UI_NONE, UI_OK, UI_ERROR } ui_result_t;
 typedef enum { UI_TG_OFF, UI_TG_DOWN, UI_TG_UP } ui_tg_t;
 /* Чем занят обновлятор: своя шапка и полоса, пока процентов нет. */
 typedef enum { UI_WORK, UI_SCAN, UI_DOWNLOAD, UI_FLASH } ui_job_t;
+#define UI_QR 220 /* самая длинная строка для QR-кода */
 typedef enum { UI_DOT_NONE, UI_DOT_GREEN, UI_DOT_YELLOW, UI_DOT_RED } ui_dot_t;
 
 typedef struct {
@@ -30,6 +32,7 @@ typedef struct {
 	char note[256]; /* пояснение над пунктами, может быть пустым */
 	const ui_item_t *items;
 	int n, sel;
+	const char (*qr)[UI_QR]; /* не NULL - вместо пунктов QR-код выбранного: что в нём */
 	unsigned since; /* tick, когда встали на этот пункт: длинная строка поедет не сразу */
 } ui_menu_t;
 
@@ -49,7 +52,10 @@ typedef struct {
 	char text[256]; /* что делается или чем кончилось */
 	int pct;        /* -1 - без процентов */
 	ui_job_t job;
+	int outdated;   /* сколько узлов из журнала отстали от релиза */
+	char qr[UI_QR]; /* не пусто - QR-код сети настройки вместо текста */
 	int found;      /* сколько узлов уже нашли; -1 - не ищем */
+	bool sleeping;  /* экран сейчас погаснет */
 	bool stopping;  /* очередь остановится после этого узла */
 	const ui_menu_t *menu; /* NULL - меню закрыто */
 	int batt;       /* проценты; -1 - неизвестно */
@@ -59,4 +65,6 @@ typedef struct {
 } ui_t;
 
 /* px: UI_W * UI_H точек RGB565, старший байт первый, как ждёт экран. */
+/* Строка QR-кода, по которой телефон подключится к WiFi. */
+void ui_wifi_qr(char *out, size_t len, const char *ssid, const char *pass);
 void ui_render(const ui_t *u, uint16_t *px);

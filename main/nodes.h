@@ -26,6 +26,8 @@ void nodes_init(void);
 typedef enum { OP_SYS, OP_BOT, OP_WEB, OP_BTN } op_who_t;
 bool op_try(op_who_t who, uint32_t wait_ms);
 void op_end(void);
+/* Когда последний раз работали по просьбе человека, а не сами (OP_SYS). */
+int64_t op_used_us(void);
 bool op_active(void);
 /* Коротко заглянуть в данные, не считаясь работой. */
 bool op_peek(void);

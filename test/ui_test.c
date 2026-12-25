@@ -1,4 +1,4 @@
-/* cc -Wall -Wextra -fsanitize=address,undefined -I main test/ui_test.c main/ui.c -o test/ui_test
+/* cc -Wall -Wextra -fsanitize=address,undefined -I main test/ui_test.c main/ui.c main/qrcodegen.c -o test/ui_test
  * test/ui_test [папка] - рисует все экраны, в папку кладёт их картинками PPM */
 #include "ui.h"
 
@@ -142,5 +142,29 @@ int main(int argc, char **argv)
 	u.busy = true, u.stopping = true, u.pct = 12, u.job = UI_FLASH;
 	strcpy(u.text, "📋 Узел 1 из 3: Репитер ⏳ Заливаю прошивку…");
 	shot("46-stopping", &u);
+	/* QR-коды и новые прошивки */
+	static char q[2][UI_QR];
+	static ui_item_t qi[2] = { { "1. WiFi", 0 }, { "2. Вход", 0 } };
+
+	ui_wifi_qr(q[0], UI_QR, "ZephCore Updater", "a;b\\c:d\"e,f");
+	assert(!strcmp(q[0], "WIFI:T:WPA;S:ZephCore Updater;P:a\\;b\\\\c\\:d\\\"e\\,f;;"));
+	ui_wifi_qr(q[0], UI_QR, "ZephCore Updater", "zephcore");
+	strcpy(q[1], "http://192.168.1.33");
+	m = (ui_menu_t){ .items = qi, .n = 2, .qr = q };
+	u = b, u.menu = &m;
+	shot("60-qr-wifi", &u);
+	m.sel = 1;
+	shot("61-qr-page", &u);
+	u = b, u.mode = UI_SETUP;
+	char pass[65];
+	memset(pass, ';', 64), pass[64] = 0;
+	ui_wifi_qr(u.qr, UI_QR, "ZephCore-Updater-Config", pass);
+	shot("62-qr-longest", &u);
+	ui_wifi_qr(u.qr, UI_QR, "ZephCore-Updater-Config", "zephcore");
+	shot("63-qr-setup", &u);
+	u = b, u.sleeping = true;
+	shot("65-sleep", &u);
+	u = b, u.outdated = 3;
+	shot("64-outdated", &u);
 	puts("ui: ок");
 }

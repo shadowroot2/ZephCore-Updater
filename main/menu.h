@@ -14,5 +14,7 @@ void menu_unlock(void);
 bool menu_result(bool *ok, char *out, size_t len);
 /* Яркость экрана, %: сохранённая или та, на которой сейчас стоят в меню. */
 int menu_bright(void);
+/* Сколько узлов из журнала отстали от последнего релиза. */
+int menu_outdated(void);
 /* Очередь остановится после текущего узла. */
 bool menu_stopping(void);

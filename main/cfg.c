@@ -28,6 +28,8 @@ bool cfg_load(void)
 	strcpy(s_cfg.ap_pass, AP_PASS_DEFAULT);
 	s_cfg.ble_pin = BLE_PIN_DEFAULT;
 	s_cfg.bright = 70;
+	s_cfg.sound = true;
+	s_cfg.sleep_min = 15;
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
@@ -46,6 +48,11 @@ bool cfg_load(void)
 	get_str(h, "aikey", s_cfg.ai_key, sizeof(s_cfg.ai_key));
 	nvs_get_u8(h, "ai", &ai);
 	nvs_get_u8(h, "bright", &s_cfg.bright);
+	uint8_t sound = 1;
+
+	nvs_get_u8(h, "sound", &sound);
+	s_cfg.sound = sound;
+	nvs_get_u8(h, "sleep", &s_cfg.sleep_min);
 	nvs_get_u32(h, "blepin", &s_cfg.ble_pin); /* нет ключа - остаётся прежнее значение */
 	s_cfg.ai = ai && s_cfg.ai_key[0];
 	nvs_get_i64(h, "admin", &s_cfg.admin);
@@ -119,7 +126,7 @@ esp_err_t cfg_set_ai(bool on)
 	return err;
 }
 
-esp_err_t cfg_set_bright(uint8_t pct)
+static esp_err_t set_u8(const char *key, uint8_t v)
 {
 	nvs_handle_t h;
 	esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
@@ -127,14 +134,35 @@ esp_err_t cfg_set_bright(uint8_t pct)
 	if (err != ESP_OK) {
 		return err;
 	}
-	err = nvs_set_u8(h, "bright", pct);
+	err = nvs_set_u8(h, key, v);
 	if (err == ESP_OK) {
 		err = nvs_commit(h);
 	}
 	nvs_close(h);
-	if (err == ESP_OK) {
-		s_cfg.bright = pct;
-	}
+	return err;
+}
+
+esp_err_t cfg_set_bright(uint8_t pct)
+{
+	const esp_err_t err = set_u8("bright", pct);
+
+	s_cfg.bright = err == ESP_OK ? pct : s_cfg.bright;
+	return err;
+}
+
+esp_err_t cfg_set_sound(bool on)
+{
+	const esp_err_t err = set_u8("sound", on);
+
+	s_cfg.sound = err == ESP_OK ? on : s_cfg.sound;
+	return err;
+}
+
+esp_err_t cfg_set_sleep(uint8_t min)
+{
+	const esp_err_t err = set_u8("sleep", min);
+
+	s_cfg.sleep_min = err == ESP_OK ? min : s_cfg.sleep_min;
 	return err;
 }
 

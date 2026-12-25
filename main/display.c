@@ -14,6 +14,7 @@ void display_init(void) {}
 #include "ble.h"
 #include "led.h"
 #include "menu.h"
+#include "sound.h"
 #include "net.h"
 #include "nodes.h"
 #include "portal.h"
@@ -62,6 +63,8 @@ static i2c_master_dev_handle_t s_pm1;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
 static uint16_t *s_frame, *s_strip;
+static volatile bool s_battery, s_off;
+static SemaphoreHandle_t s_dark; /* экран погашен, можно спать */
 
 static esp_err_t pm1_read(uint8_t reg, uint8_t *v, size_t n)
 {
@@ -108,7 +111,12 @@ static esp_err_t power_on(void)
 	ESP_RETURN_ON_ERROR(pm1_bits(0x13, 0x04, 0), TAG, "PM1");    /* push-pull */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x16, 0x03, 0), TAG, "PM1");    /* GPIO0 - вход: идёт ли зарядка */
 	ESP_RETURN_ON_ERROR(pm1_bits(0x10, 0x01, 0), TAG, "PM1");
-	return pm1_bits(0x11, 0, 0x04);                              /* включить */
+	sound_init(bus, s_pm1);
+	err = pm1_bits(0x11, 0, 0x04);                               /* включить */
+	if (cfg()->sound) {
+		sound_play(SND_BOOT);
+	}
+	return err;
 }
 
 static void backlight(int duty)
@@ -225,6 +233,7 @@ static void read_power(ui_t *u)
 	}
 	avg += mv - avg / 16;
 	u->usb = usb;
+	s_battery = !usb;
 	pm1_read(0x12, &in, 1); /* GPIO0 внизу - идёт зарядка */
 	u->charging = usb && !(in & 1);
 
@@ -275,6 +284,11 @@ static void read_state(ui_t *u)
 	u->found = ble_scan_found();
 	u->stopping = menu_stopping();
 	u->job = led == LED_SCAN ? UI_SCAN : led == LED_DOWNLOAD ? UI_DOWNLOAD : led == LED_FLASH ? UI_FLASH : UI_WORK;
+	if (u->job == UI_SCAN && u->found < 0) { /* ищем только пока есть что считать */
+		u->job = UI_WORK;
+	}
+	u->outdated = menu_outdated();
+	u->qr[0] = 0;
 	u->result = busy ? UI_NONE : led == LED_OK ? UI_OK : led == LED_ERROR ? UI_ERROR : UI_NONE;
 	if (busy) {
 		strlcpy(u->text, st.text, sizeof(u->text));
@@ -297,6 +311,14 @@ static void read_state(ui_t *u)
 		u->mode = UI_SETUP;
 		u->busy = false;
 		strlcpy(u->ssid, PORTAL_SSID, sizeof(u->ssid));
+		static bool qr, was; /* меню здесь нет: KEY1 меняет текст на QR-код и обратно */
+		const bool key = gpio_get_level(PIN_KEY1) == 0;
+
+		qr ^= key && !was;
+		was = key;
+		if (qr) {
+			ui_wifi_qr(u->qr, sizeof(u->qr), PORTAL_SSID, cfg()->ap_pass);
+		}
 	} else if (net_on_node()) {
 		u->mode = UI_NODE;
 		strlcpy(u->ssid, OTA_SSID, sizeof(u->ssid));
@@ -323,6 +345,32 @@ static void read_state(ui_t *u)
 	u->tg = !cfg()->tg ? UI_TG_OFF : tg_online() ? UI_TG_UP : UI_TG_DOWN;
 }
 
+bool display_on_battery(void) { return s_battery; }
+
+void display_off(void)
+{
+	if (s_dark && s_panel) {
+		s_off = true;
+		xSemaphoreTake(s_dark, pdMS_TO_TICKS(5000));
+	}
+}
+
+/* Заливка могла закончиться проверкой и настройкой узла: ждём конца всего дела. */
+static void signal_end(void)
+{
+	static bool flashed;
+	const led_mode_t led = led_get();
+
+	if (op_active()) {
+		flashed |= led == LED_FLASH;
+	} else if (flashed) {
+		flashed = false;
+		if (cfg()->sound && (led == LED_OK || led == LED_ERROR)) {
+			sound_play(led == LED_OK ? SND_OK : SND_ERROR);
+		}
+	}
+}
+
 static void display_task(void *arg)
 {
 	static ui_t now, last;
@@ -340,6 +388,19 @@ static void display_task(void *arg)
 			read_power(&now);
 			power = t;
 		}
+		if (s_off) {
+			now.sleeping = true;
+			ui_render(&now, s_frame);
+			push();
+			backlight(BL_MAX * menu_bright() / 100);
+			vTaskDelay(pdMS_TO_TICKS(1500));
+			backlight(0);
+			esp_lcd_panel_disp_on_off(s_panel, false);
+			pm1_bits(0x11, 0x0C, 0); /* питание экрана и усилителя */
+			xSemaphoreGive(s_dark);
+			vTaskSuspend(NULL);
+		}
+		signal_end();
 		now.tick++;
 		now.menu = menu_lock(now.tick);
 		menu_unlock();
@@ -397,6 +458,7 @@ void display_init(void)
 		ESP_LOGE(TAG, "экран не завёлся: %s", esp_err_to_name(err));
 		return;
 	}
+	s_dark = xSemaphoreCreateBinary();
 	/* Внутренней памяти мало, а во flash эта задача не ходит: её стек может лежать в PSRAM. */
 	if (xTaskCreateWithCaps(display_task, "display", 6144, NULL, 2, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
 		ESP_LOGE(TAG, "не хватило памяти");

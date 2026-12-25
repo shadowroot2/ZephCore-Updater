@@ -13,14 +13,21 @@ void menu_init(void) {}
 
 #include "batch.h"
 #include "cfg.h"
+#include "display.h"
 #include "jrn.h"
 #include "lib.h"
 #include "net.h"
 #include "nodes.h"
 #include "release.h"
+#include "sound.h"
 #include "web.h"
 
 #include "driver/gpio.h"
+#include "driver/rtc_io.h"
+#include "esp_netif.h"
+#include "esp_ota_ops.h"
+#include "esp_sleep.h"
+#include "esp_wifi.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -39,12 +46,12 @@ void menu_init(void) {}
 
 static const char *TAG = "menu";
 
-typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S_LOG, S_ENTRY, S_SYS, S_BRIGHT, S_CONFIRM } screen_t;
+typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S_LOG, S_ENTRY, S_SYS, S_BRIGHT, S_SLEEP, S_OLD, S_QR, S_CONFIRM } screen_t;
 
 /* Что сделать с выбранным пунктом. */
 typedef enum {
 	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
-	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_CHECK, C_UPD, C_HOME, C_SETUP,
+	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
 
@@ -76,6 +83,8 @@ static volatile bool s_stop;
 
 static bool s_on[MAX_DEV];  /* очередь: отмечен ли узел и какой файл ему */
 static int s_src[MAX_DEV];
+static bool s_sleep;        /* просят уснуть сейчас */
+static volatile int s_old;  /* сколько узлов отстали от релиза */
 static uint32_t s_mask;     /* чьи платы сейчас узнаём */
 
 /* Вопрос «точно?» и задание, которое начнётся после «да». */
@@ -137,6 +146,8 @@ static void add_files(int node, cmd_t cmd)
 	}
 }
 
+static bool has_page(void);
+
 static void build_home(void)
 {
 	strcpy(s_view.title, "МЕНЮ");
@@ -145,6 +156,9 @@ static void build_home(void)
 		add(C_OPEN, S_NODES, 0, "Узлы рядом: %d", nodes_count());
 		add(C_QUEUE, 0, 0, "Прошить несколько");
 	}
+	if (s_old) {
+		add(C_OPEN, S_OLD, UI_DOT_YELLOW, "Новые прошивки: %d", s_old);
+	}
 	if (lib_ok()) {
 		add(C_OPEN, S_LIB, 0, "Прошивки в памяти: %d", lib_count());
 	}
@@ -152,7 +166,16 @@ static void build_home(void)
 		add(C_REL, 0, 0, "Последний релиз");
 	}
 	add(C_OPEN, S_LOG, 0, "Журнал: %d", jrn_count());
+	if (has_page()) {
+		add(C_OPEN, S_QR, 0, "QR-код страницы");
+	}
 	add(C_BRIGHT, 0, 0, "Яркость: %d%%", cfg()->bright);
+	add(C_SOUND, 0, 0, "Звук: %s", cfg()->sound ? "включён" : "выключен");
+	if (cfg()->sleep_min) {
+		add(C_SLEEP, 0, 0, "Сон: через %d мин", cfg()->sleep_min);
+	} else {
+		add(C_SLEEP, 0, 0, "Сон: выключен");
+	}
 	add(C_OPEN, S_SYS, 0, "Обновлятор");
 	add(C_CLOSE, 0, 0, "Закрыть");
 }
@@ -287,6 +310,10 @@ static void build_entry(int i)
 	fw_name_label(j->file, l, sizeof(l));
 	strcpy(s_view.title, j->ok ? "ПРОШИТ" : "НЕ ПРОШИТ");
 	snprintf(s_view.note, sizeof(s_view.note), "%s, %s\n%s", age, l, j->err[0] ? j->err : j->file);
+	if (jrn_is_last(i) && jrn_other_build(j)) {
+		snprintf(s_view.note, sizeof(s_view.note), "Стоит %s, %s. В релизе новая сборка", l, age);
+		add(C_SCAN, 0, 0, "Найти узел");
+	}
 	utf8_clean_text(s_view.note);
 	add(C_BACK, 0, 0, "Назад");
 }
@@ -311,6 +338,50 @@ static void build_sys(void)
 	add(C_WIPE_ALL, 0, 0, "Стереть всё");
 	add(C_BACK, 0, 0, "Назад");
 }
+
+static bool is_old(int i) { return jrn_is_last(i) && jrn_other_build(jrn_get(i)); }
+
+static void build_old(void)
+{
+	char name[96];
+
+	strcpy(s_view.title, "НОВЫЕ ПРОШИВКИ");
+	for (int i = 0; i < jrn_count(); i++) {
+		if (is_old(i)) {
+			jrn_name(jrn_get(i), name, sizeof(name));
+			add(C_OPEN, S_ENTRY | i << 8, UI_DOT_YELLOW, "%.90s", name);
+		}
+	}
+	add(C_SCAN, 0, 0, "Найти узлы");
+	add(C_BACK, 0, 0, "Назад");
+}
+
+static char s_qr[2][UI_QR];
+
+static bool has_page(void) { return cfg()->web && (net_local() || net_connected()); }
+
+static void build_qr(void)
+{
+	esp_netif_ip_info_t ip = { 0 };
+	esp_netif_t *n = esp_netif_get_handle_from_ifkey("WIFI_STA_DEF");
+	int k = 0;
+
+	if (net_local()) {
+		ui_wifi_qr(s_qr[k++], UI_QR, LOCAL_SSID, cfg()->ap_pass);
+		add(C_BACK, 0, 0, "1. WiFi");
+		strcpy(s_qr[k], "http://192.168.4.1");
+		add(C_BACK, 0, 0, "2. Вход");
+	} else {
+		if (n) {
+			esp_netif_get_ip_info(n, &ip);
+		}
+		snprintf(s_qr[k], UI_QR, "http://" IPSTR, IP2STR(&ip.ip));
+		add(C_BACK, 0, 0, "Страница");
+	}
+	s_view.qr = s_qr;
+}
+
+static const uint8_t SLEEP[] = { 0, 5, 15, 30, 60 }; /* минуты без дела */
 
 static frame_t *top(void) { return &s_stack[s_depth - 1]; }
 
@@ -340,6 +411,7 @@ static bool build(void)
 
 	s_view.n = 0;
 	s_view.note[0] = s_view.title[0] = 0;
+	s_view.qr = NULL;
 	switch (f->id) {
 	case S_HOME: build_home(); break;
 	case S_NODES: build_nodes(); break;
@@ -356,6 +428,17 @@ static bool build(void)
 	case S_LOG: build_log(); break;
 	case S_ENTRY: build_entry(f->arg); break;
 	case S_SYS: build_sys(); break;
+	case S_SLEEP:
+		strcpy(s_view.title, "СОН ОТ БАТАРЕИ");
+		for (size_t k = 0; k < sizeof(SLEEP) / sizeof(SLEEP[0]); k++) {
+			add(C_SLEEP_SET, SLEEP[k], SLEEP[k] == cfg()->sleep_min ? UI_DOT_GREEN : 0,
+			    SLEEP[k] ? "Через %d мин" : "Не спать", SLEEP[k]);
+		}
+		add(C_SLEEP_NOW, 0, 0, "Уснуть сейчас");
+		add(C_BACK, 0, 0, "Назад");
+		break;
+	case S_OLD: build_old(); break;
+	case S_QR: build_qr(); break;
 	case S_BRIGHT: /* экран меняет яркость сразу, пока листают, см. menu_bright() */
 		strcpy(s_view.title, "ЯРКОСТЬ");
 		for (int p = 10; p <= 100; p += 10) {
@@ -631,6 +714,22 @@ static void choose(void)
 		}
 		s_dirty = true;
 		break;
+	case C_SOUND:
+		if (cfg_set_sound(!cfg()->sound) != ESP_OK) {
+			show(false, "Не сохранилось");
+		} else if (cfg()->sound) {
+			sound_play(SND_OK); /* сразу слышно, что включили */
+		}
+		s_dirty = true;
+		break;
+	case C_SLEEP: push(S_SLEEP, 0); break;
+	case C_SLEEP_SET:
+		if (cfg_set_sleep((uint8_t)arg) != ESP_OK) {
+			show(false, "Не сохранилось");
+		}
+		pop();
+		break;
+	case C_SLEEP_NOW: s_sleep = true; break;
 	case C_BRIGHT:
 		push(S_BRIGHT, 0);
 		top()->sel = cfg()->bright / 10 - 1;
@@ -705,6 +804,8 @@ static void on_key(int step, bool select, bool back)
 		} else {
 			s_dirty = true;
 		}
+	} else if (step && top()->id == S_QR && s_view.sel == s_view.n - 1) {
+		pop(); /* коды кончились: синяя закрывает */
 	} else if (step) {
 		xSemaphoreTake(s_mx, portMAX_DELAY);
 		s_view.sel = (s_view.sel + step + s_view.n) % s_view.n;
@@ -712,6 +813,59 @@ static void on_key(int step, bool select, bool back)
 		top()->sel = s_view.sel;
 		xSemaphoreGive(s_mx);
 	}
+}
+
+/* Сравнить журнал с релизом, когда что-то из них сменилось. */
+static void count_old(void)
+{
+	static uint32_t gen, rev;
+	static bool known;
+
+	if ((known && gen == core_gen() && rev == jrn_rev()) || op_active() || !op_peek()) {
+		return;
+	}
+	int n = 0;
+
+	for (int i = 0; i < jrn_count(); i++) {
+		n += is_old(i);
+	}
+	s_old = n;
+	gen = core_gen();
+	rev = jrn_rev();
+	known = true;
+	op_unpeek();
+}
+
+/* Глубокий сон: всё выключено, синяя кнопка включает плату заново. Возвращается, если спать нельзя. */
+static void go_sleep(void)
+{
+	esp_ota_img_states_t st = ESP_OTA_IMG_VALID;
+
+	/* Непроверенное обновление после сна загрузчик счёл бы неудачным и вернул прежнюю версию. */
+	esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+	if (st == ESP_OTA_IMG_PENDING_VERIFY || !op_try(OP_SYS, 0)) {
+		return; /* замок не отпускаем: пока засыпаем, никто ничего не начнёт */
+	}
+	ESP_LOGI(TAG, "засыпаю");
+	display_off();
+	while (gpio_get_level(BOARD_MENU_GPIO) == 0) { /* иначе сразу проснётся */
+		vTaskDelay(pdMS_TO_TICKS(STEP_MS));
+	}
+	esp_wifi_stop();
+	rtc_gpio_pullup_en(BOARD_MENU_GPIO);
+	rtc_gpio_pulldown_dis(BOARD_MENU_GPIO);
+	esp_sleep_pd_config(ESP_PD_DOMAIN_RTC_PERIPH, ESP_PD_OPTION_ON); /* подтяжка кнопки живёт там */
+	esp_sleep_enable_ext1_wakeup_io(1ULL << BOARD_MENU_GPIO, ESP_EXT1_WAKEUP_ANY_LOW);
+	esp_deep_sleep_start();
+}
+
+/* Без дела и без USB столько минут, сколько задано. */
+static bool sleepy(int64_t used)
+{
+	const int64_t us = cfg()->sleep_min * 60 * 1000000LL, op = op_used_us();
+
+	return us && display_on_battery() && !op_active() && esp_timer_get_time() - (used > op ? used : op) > us &&
+	       web_idle_s() >= cfg()->sleep_min * 60;
 }
 
 static void menu_task(void *arg)
@@ -758,7 +912,16 @@ static void menu_task(void *arg)
 		}
 		if (step || select || back) {
 			used = esp_timer_get_time();
+			if (cfg()->sound && (s_depth || s_result || !back)) {
+				sound_play(select ? SND_SELECT : back ? SND_BACK : SND_STEP);
+			}
 			on_key(step, select, back);
+		}
+		count_old();
+		if (s_sleep || sleepy(used)) {
+			s_sleep = false;
+			go_sleep();
+			used = esp_timer_get_time(); /* не вышло: попробуем позже */
 		}
 		if (s_wait) {
 			used = esp_timer_get_time();
@@ -775,7 +938,7 @@ static void menu_task(void *arg)
 		if (s_depth && s_dirty && !s_wait) {
 			build();
 		}
-		if ((s_depth || s_result) && esp_timer_get_time() - used > (s_result ? RESULT_US : IDLE_US)) {
+		if ((s_depth || s_result) && esp_timer_get_time() - used > (s_result || (s_depth && top()->id == S_QR) ? RESULT_US : IDLE_US)) {
 			s_depth = 0;
 			s_result = false;
 		}
@@ -816,6 +979,8 @@ bool menu_result(bool *ok, char *out, size_t len)
 	xSemaphoreGive(s_mx);
 	return r;
 }
+
+int menu_outdated(void) { return s_old; }
 
 int menu_bright(void)
 {
