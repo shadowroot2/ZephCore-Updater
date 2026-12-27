@@ -31,6 +31,8 @@ bool node_alias(const uint8_t m[6], char *o, size_t n) { (void)m; if (alias) snp
 bool node_fits_name(const target_t *t, const char *f) { return t->board[0] ? fw_name_fits_board(f, t->board) : fw_name_fits_dfu(f, t->ble.name); }
 void node_describe(const target_t *t, char *n, size_t nl, char *i, size_t il)
 { snprintf(n, nl, "Узел %d", t->ble.addr[0]); snprintf(i, il, "%s", t->ble.name); }
+static bool batt;
+void node_batt(const target_t *t, char *o, size_t n) { snprintf(o, n, "%s", batt && t ? "🔋 78% (3.95v)" : ""); }
 void node_set_prefix(const char *s) { (void)s; }
 void utf8_clean(char *s) { (void)s; }
 void op_result(bool ok, const char *t) { (void)ok; snprintf(last_res, sizeof(last_res), "%s", t); }
@@ -193,9 +195,16 @@ int main(void)
 	reset();
 	L("rak4631-repeater-OTA-1.zip", 1, false); L("xiao_nrf52840-repeater-OTA-1.zip", 5, false);
 	fail_at = 1;
+	batt = true;
 	assert(!batch_parse("0:0,1:0,2:1") && !batch_run(NULL, say, out, sizeof(out)));
 	assert(flashed == 2 && strstr(out, "прошито 1 из 3") && strstr(out, "⏸ Узел 3") && strstr(out, "❌ обрыв"));
 	assert(!strcmp(out, last_res) && !jrn_get(0)->ok);
+	{ /* заряд только у прошитого */
+		const char *q = strstr(out, "✅ Узел 1\n     🔋 78% (3.95v)");
+
+		assert(q && !strstr(strstr(q, "🔋") + 1, "🔋"));
+	}
+	batt = false;
 	puts(out);
 
 	/* Остановка: текущий узел доделан, следующий не начат. */

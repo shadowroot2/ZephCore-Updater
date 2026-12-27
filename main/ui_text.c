@@ -165,6 +165,19 @@ static void version(char *out, size_t len, const char *s)
 	}
 }
 
+/* "Заряд 78% (3.95v)" из "🔋 78% (3.95v)\n" */
+static void battery(char *out, size_t len, const char *s)
+{
+	const char *b = strstr(s, "🔋 "), *e = b ? b : strstr(s, "🪫 ");
+	char row[48];
+
+	if (e) {
+		e += strlen("🔋 ");
+		snprintf(row, sizeof(row), "Заряд %.*s", (int)strcspn(e, "\n"), e);
+		add(out, len, row, sizeof(row), COLS);
+	}
+}
+
 static void result(char *out, size_t len, const char *s)
 {
 	const char *q = strstr(s, "Очередь: п"), *p;
@@ -184,6 +197,7 @@ static void result(char *out, size_t len, const char *s)
 		} else if ((p = strstr(s, "\n✅ ")) != NULL && !strstr(p + 1, "\n✅ ")) { /* узел один */
 			p += strlen("\n✅ ");
 			add(out, len, p, strcspn(p, "\n"), COLS);
+			battery(out, len, p);
 		}
 	} else if (strstr(s, "Залито, компаньон")) {
 		add(out, len, "Прошит и запустился", 99, COLS);
@@ -191,6 +205,7 @@ static void result(char *out, size_t len, const char *s)
 		if ((p = strstr(s, "Часы и advert: ")) != NULL) {
 			reason(out, len, p);
 		} else {
+			battery(out, len, s);
 			add(out, len, "Часы и advert: готово", 99, COLS);
 		}
 	} else if (strstr(s, "Залито")) {

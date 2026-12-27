@@ -209,19 +209,27 @@ bool node_alias(const uint8_t mac[6], char *out, size_t len)
 	return ok;
 }
 
-/* "v1.18.3 · 🔋 78% (3.95v)": что узнали о компаньоне. Экран Stick эмодзи пропускает. */
-static void health(const target_t *t, char *out, size_t len)
+/* Экран Stick эмодзи пропускает. */
+void node_batt(const target_t *t, char *out, size_t len)
 {
-	const char *sep = t->ver[0] ? " · " : "";
 	const unsigned v = t->mv / 1000, cv = t->mv % 1000 / 10;
 
 	if (!t->mv) {
-		snprintf(out, len, "%s", t->ver);
+		out[0] = 0;
 	} else if (t->pct >= 0) {
-		snprintf(out, len, "%s%s%s %d%% (%u.%02uv)", t->ver, sep, t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv);
+		snprintf(out, len, "%s %d%% (%u.%02uv)", t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv);
 	} else {
-		snprintf(out, len, "%s%s🔋 %u.%02uv", t->ver, sep, v, cv);
+		snprintf(out, len, "🔋 %u.%02uv", v, cv);
 	}
+}
+
+/* "v1.18.3 · 🔋 78% (3.95v)": что узнали о компаньоне. */
+static void health(const target_t *t, char *out, size_t len)
+{
+	char b[32];
+
+	node_batt(t, b, sizeof(b));
+	snprintf(out, len, "%s%s%s", t->ver, t->ver[0] && b[0] ? " · " : "", b);
 }
 
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
@@ -642,6 +650,7 @@ static const char *enter_ota(target_t *t, bool *touched)
 	t->ble = dfu;
 	t->ver[0] = 0; /* версию скоро сменим */
 	t->asked = 0;
+	t->mv = 0;
 	if (fw_dfu_conflict(fw_store_get()->board, dfu.name)) {
 		err = ble_dfu_leave(&dfu);
 		return err ? "Загрузчик от другой платы, прошивать не стал. Узел ждёт в режиме OTA"
@@ -739,7 +748,11 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 			 t.wifi ? "Точка узла осталась открытой: повтори или отправь stop ota."
 				: "Узел остался в DFU: нажми «Поиск устройств» и повтори.");
 	} else if (hello) {
-		snprintf(out, len, "✅ Залито, компаньон запустился%s%s.\n\n%s%s", ver[0] ? ", версия " : "", ver,
+		char b[32];
+
+		node_batt(&s_dev[i], b, sizeof(b));
+		snprintf(out, len, "✅ Залито, компаньон запустился%s%s.\n\n%s%s%s%s", ver[0] ? ", версия " : "", ver, b,
+			 b[0] ? "\n" : "",
 			 s_note[0] ? "⚠️ Часы и advert: " : "🕐 Часы выставил, 📡 advert на всю сеть отправил.", s_note);
 	} else {
 		snprintf(out, len, "✅ Залито%s%s%s. Проверь версию через удалённый CLI.",

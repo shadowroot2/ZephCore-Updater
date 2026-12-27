@@ -79,6 +79,8 @@ const char *nodes_ask(void);
 const char *node_dot(const target_t *t);
 /* name - подпись или имя из эфира, info - подробности, может быть пустой */
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen);
+/* Аккумулятор: "🔋 78% (3.95v)", при 30% и ниже 🪫. Пусто, если не знаем. */
+void node_batt(const target_t *t, char *out, size_t len);
 bool node_set_alias(int i, const char *alias);
 /* MAC узла: по нему хранятся подписи и журнал. */
 void node_mac(const target_t *t, uint8_t out[6]);

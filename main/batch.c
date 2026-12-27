@@ -284,6 +284,10 @@ bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, si
 	for (int i = 0; i < s_n; i++) {
 		node_describe(node_get(s_q[i].node), name, sizeof(name), info, sizeof(info));
 		add(out, len, "\n%s %s", i < done ? "✅" : i == done && failed ? "❌" : "⏸", name);
+		node_batt(node_get(s_q[i].node), info, sizeof(info));
+		if (i < done && info[0]) {
+			add(out, len, "\n     %s", info);
+		}
 	}
 	utf8_clean_text(notes); /* могли разрезать букву пополам */
 	if (notes[0]) {
