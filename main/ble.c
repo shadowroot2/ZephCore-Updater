@@ -47,6 +47,7 @@ typedef struct { uint8_t len, d[180]; } frame_t; /* кадр компаньон�
 /* app/CompanionProtocol.h */
 enum { CMD_DEVICE_QUERY = 0x16, CMD_RUN_CLI = 0x42, PKT_ERROR = 0x01, PKT_DEVICE_INFO = 0x0D,
        PKT_CLI_REPLY = 0x1D, PROTO_CLI = 14,
+       CMD_GET_BATT = 0x14, PKT_BATTERY = 0x0C,
        CMD_SET_TIME = 0x06, CMD_ADVERT = 0x07, PKT_OK = 0x00 };
 #define NO_ADDR 0xFF /* addr_type: узла в эфире не видели */
 
@@ -761,6 +762,8 @@ static bool known(const ble_dev_t *dev)
 	return ble_store_read_peer_sec(&k, &v) == 0 && v.ltk_present;
 }
 
+bool ble_comp_known(const ble_dev_t *dev) { return known(dev); }
+
 /* *again: PIN ни при чём, есть смысл повторить. */
 static const char *pair_error(int rc, bool *again)
 {
@@ -809,6 +812,8 @@ static int secure(void)
 	return s_sec_rc;
 }
 
+static bool s_reached; /* до узла дозвонились: ошибка уже в сопряжении */
+
 static const char *comp_try(const ble_dev_t *dev, uint32_t pin, bool *again)
 {
 	const uint8_t on[2] = { 1, 0 };
@@ -819,6 +824,7 @@ static const char *comp_try(const ble_dev_t *dev, uint32_t pin, bool *again)
 	s_pin = pin; /* до соединения: узел может начать сопряжение раньше нас */
 	const char *err = link_connect(dev);
 
+	s_reached = !err;
 	if (err) {
 		return "Не смог подключиться к узлу. Отключи его от телефона и подойди ближе";
 	}
@@ -857,7 +863,9 @@ static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
 	for (int i = 0; i < 4 && again; i++) {
 		if (i) {
 			ESP_LOGW(TAG, "повтор %d: %s", i, err);
-			forget(dev);
+			if (s_reached) { /* не дозвонились - ключ ни при чём, он ещё пригодится */
+				forget(dev);
+			}
 			vTaskDelay(pdMS_TO_TICKS(2000)); /* узел снова начнёт отзываться */
 		}
 		err = comp_try(dev, pin, &again);
@@ -865,7 +873,9 @@ static const char *comp_open(const ble_dev_t *dev, uint32_t pin)
 			return NULL;
 		}
 	}
-	forget(dev);
+	if (s_reached) {
+		forget(dev);
+	}
 	return err;
 }
 
@@ -920,12 +930,41 @@ static const char *query(ble_comp_t *out)
 	return NULL;
 }
 
+/* Проценты считает сам узел: кривая разряда у плат разная. Не умеет - берём напряжение. */
+static void battery(ble_comp_t *out)
+{
+	static const char CMD[] = "\x42" "bat"; /* CMD_RUN_CLI и строка */
+	static frame_t f;
+	const uint8_t q[] = { CMD_GET_BATT };
+	unsigned v, cv, pct;
+
+	out->mv = 0;
+	out->pct = -1;
+	/* "battery: 3.95 V (78%)" */
+	if (ask((const uint8_t *)CMD, sizeof(CMD) - 1, PKT_CLI_REPLY, &f, 5000) == PKT_CLI_REPLY) {
+		char s[64];
+
+		snprintf(s, sizeof(s), "%.*s", f.len - 1, (char *)f.d + 1);
+		if (sscanf(s, "battery: %u.%u V (%u%%)", &v, &cv, &pct) == 3 && v < 60 && cv < 100 && pct <= 100) {
+			out->mv = v * 1000 + cv * 10;
+			out->pct = pct;
+		}
+	}
+	if (!out->mv && ask(q, sizeof(q), PKT_BATTERY, &f, 5000) == PKT_BATTERY && f.len >= 3) {
+		out->mv = f.d[1] | f.d[2] << 8;
+	}
+	ESP_LOGI(TAG, "аккумулятор: %u мВ, %d%%", out->mv, out->pct);
+}
+
 const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)
 {
 	const char *err = comp_open(dev, pin);
 
 	if (!err) {
 		err = query(out);
+	}
+	if (!err) {
+		battery(out);
 	}
 	link_close();
 	return err;

@@ -22,8 +22,12 @@ int ble_scan_found(void);
 typedef struct {
 	char board[41]; /* CONFIG_ZEPHCORE_BOARD_NAME: "T1000-E" */
 	char ver[21];
+	uint16_t mv;  /* напряжение аккумулятора, 0 - не сообщил */
+	int8_t pct;   /* заряд в процентах, -1 - узел назвал только напряжение */
 } ble_comp_t;
-/* Подключиться к компаньону с PIN, как приложение, и спросить модель. NULL при успехе. */
+/* Уже сопрягались с этим узлом после включения. */
+bool ble_comp_known(const ble_dev_t *dev);
+/* Подключиться к компаньону с PIN, как приложение, и спросить модель, версию и заряд. NULL при успехе. */
 const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out);
 /* Выполнить start ota и дождаться загрузчика этого же узла: он попадёт в dfu.
  * board - ожидаемая плата, с другой команду не отправим. *sent: узел мог уйти в OTA. */

@@ -202,6 +202,9 @@ static void job_task(void *arg)
 	} else if (strcmp(s_job.act, "learn") == 0) {
 		nodes_learn(node_mask(s_job.text));
 		quiet = true;
+	} else if (strcmp(s_job.act, "ask") == 0) {
+		nodes_ask();
+		quiet = true;
 	} else if (strcmp(s_job.act, "star") == 0) {
 		lib_star(s_job.i);
 		quiet = true;
@@ -547,6 +550,7 @@ static esp_err_t state_get(httpd_req_t *r)
 		for (int i = 0; i < nodes_count(); i++) {
 			cJSON_AddItemToArray(nodes, node_json(i));
 		}
+		cJSON_AddNumberToObject(j, "own", nodes_own());
 		op_unpeek();
 	}
 	return send_json(r, j);
@@ -646,6 +650,9 @@ static const char *check_job(const char *act, int i, const char *text)
 	}
 	if (strcmp(act, "batch") == 0) {
 		return batch_parse(text);
+	}
+	if (strcmp(act, "ask") == 0) {
+		return nodes_own() ? NULL : "Своих компаньонов рядом нет";
 	}
 	if (strcmp(act, "learn") == 0) {
 		return node_mask(text) ? NULL : "Отметь хотя бы один узел";

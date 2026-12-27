@@ -171,6 +171,7 @@ function draw(){
   if(n.length<2)many=false;
   if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;all=false;sel=-1;q={};draw()}),
     el('button','','🚀 Прошить все',()=>{many=all=true;sel=-1;q={};n.forEach((x,i)=>{q[i]={file:'',on:true,want:true}});draw()}));
+  if(S.own)s.append(el('button','','🔋 Узнать заряд и версию: '+S.own,()=>act('ask')));
   s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Поиск устройств',()=>act('scan')));a.append(s);
   if(many)queue(a,n);
   const x=many?null:n[sel];

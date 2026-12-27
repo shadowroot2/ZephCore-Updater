@@ -209,6 +209,20 @@ bool node_alias(const uint8_t mac[6], char *out, size_t len)
 	return ok;
 }
 
+/* "v1.18.3 · заряд 78%": что узнали о компаньоне. */
+static void health(const target_t *t, char *out, size_t len)
+{
+	const char *sep = t->ver[0] ? " · " : "";
+
+	if (!t->mv) {
+		snprintf(out, len, "%s", t->ver);
+	} else if (t->pct >= 0) {
+		snprintf(out, len, "%s%sзаряд %d%%", t->ver, sep, t->pct);
+	} else {
+		snprintf(out, len, "%s%s%u,%02u В", t->ver, sep, t->mv / 1000, t->mv % 1000 / 10);
+	}
+}
+
 void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_t ilen)
 {
 	const uint8_t *m = dev_mac(t);
@@ -232,8 +246,18 @@ void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_
 		snprintf(info, ilen, "%s%s%02X:%02X", what, what[0] ? " · " : "",
 			 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
 	} else {
-		snprintf(info, ilen, "%s%s%s%s%s", alias ? air : "", alias && t->board[0] ? " · " : "", t->board,
-			 t->ver[0] ? " · " : "", t->ver);
+		const char *part[] = { alias ? air : "", t->board, NULL };
+		char h[64];
+		size_t n = 0;
+
+		health(t, h, sizeof(h));
+		part[2] = h;
+		info[0] = 0;
+		for (int i = 0; i < 3; i++) {
+			if (part[i][0] && n < ilen) {
+				n += snprintf(info + n, ilen - n, "%s%s", n ? " · " : "", part[i]);
+			}
+		}
 	}
 	utf8_clean(name);
 	utf8_clean(info);
@@ -268,6 +292,8 @@ const target_t *node_get(int i) { return &s_dev[i]; }
 bool node_ready(const target_t *t) { return t->wifi || t->ble.dfu; }
 bool node_usable(const target_t *t) { return node_ready(t) || (t->comp && t->board[0]); }
 
+#define ASKED_US (3600 * 1000000LL) /* версию и заряд старше часа не показываем */
+
 /* Узел мог сменить режим с прошлого поиска: плата и имя остаются за ним. */
 static void remember(target_t *t, const target_t *old, int n)
 {
@@ -281,6 +307,12 @@ static void remember(target_t *t, const target_t *old, int n)
 			memcpy(t->board, old[i].board, sizeof(t->board));
 			if (!t->air[0]) {
 				memcpy(t->air, old[i].air, sizeof(t->air));
+			}
+			if (!t->ble.dfu && old[i].asked && esp_timer_get_time() - old[i].asked < ASKED_US) {
+				memcpy(t->ver, old[i].ver, sizeof(t->ver));
+				t->mv = old[i].mv;
+				t->pct = old[i].pct;
+				t->asked = old[i].asked;
 			}
 			return;
 		}
@@ -338,6 +370,86 @@ int nodes_scan(void)
 	return ready;
 }
 
+/* Подключиться к компаньону и записать, что он о себе сообщил. */
+static const char *ask_node(target_t *t)
+{
+	ble_comp_t c;
+	const char *err = ble_comp_info(&t->ble, cfg()->ble_pin, &c);
+
+	if (err) {
+		return err;
+	}
+	memcpy(t->ver, c.ver, sizeof(t->ver));
+	t->mv = c.mv;
+	t->pct = c.pct;
+	t->asked = esp_timer_get_time();
+	if (!fw_nrf_board(c.board)) {
+		return fw_esp_board(c.board) ? "это ESP32, такие компаньоны по BLE я пока не обновляю"
+					     : "плата мне незнакома, прошить её не смогу";
+	}
+	memcpy(t->board, c.board, sizeof(t->board));
+	return NULL;
+}
+
+static bool own(const target_t *t)
+{
+	char name[64];
+	uint8_t mac[6];
+
+	if (t->wifi || t->ble.dfu) {
+		return false;
+	}
+	node_mac(t, mac);
+	return t->asked || ble_comp_known(&t->ble) || jrn_last(mac) || node_alias(mac, name, sizeof(name)) ||
+	       node_alias(t->ble.addr, name, sizeof(name));
+}
+
+int nodes_own(void)
+{
+	int n = 0;
+
+	for (int i = 0; i < s_dev_n; i++) {
+		n += own(&s_dev[i]);
+	}
+	return n;
+}
+
+const char *nodes_ask(void)
+{
+	static char res[1024];
+	char name[64], info[128], h[64];
+	const int all = nodes_own();
+	int n = 0, k = 0;
+	bool bad = false;
+
+	res[0] = 0;
+	led_set(LED_SCAN);
+	for (int i = 0; i < s_dev_n; i++) {
+		target_t *t = &s_dev[i];
+
+		if (!own(t)) {
+			continue;
+		}
+		node_describe(t, name, sizeof(name), info, sizeof(info));
+		op_status(-1, "🔋 Спрашиваю заряд, узел %d из %d: %s…", ++k, all, name);
+		const int64_t before = t->asked;
+		const char *err = ask_node(t);
+		const bool ok = t->asked != before; /* ответил, даже если прошить его не сможем */
+
+		health(t, h, sizeof(h));
+		n += snprintf(res + n, sizeof(res) - n, "%s%s %s: %s", n ? "\n" : "",
+			      !ok ? "❌" : t->mv && t->pct >= 0 && t->pct <= 30 ? "🪫" : "🔋", name,
+			      !ok ? err : t->mv ? h : "заряд не сообщил");
+		n = n < (int)sizeof(res) ? n : (int)sizeof(res) - 1;
+		bad |= !ok;
+	}
+	utf8_clean_text(res);
+	led_set(bad ? LED_ERROR : LED_OK);
+	core_touch();
+	op_result(!bad, res[0] ? res : "🤷 Своих компаньонов рядом нет");
+	return bad ? res : NULL;
+}
+
 const char *nodes_learn(uint32_t mask)
 {
 	static char res[512];
@@ -349,22 +461,15 @@ const char *nodes_learn(uint32_t mask)
 	led_set(LED_SCAN);
 	for (int i = 0; i < s_dev_n; i++) {
 		target_t *t = &s_dev[i];
-		ble_comp_t c;
 
 		if (!(mask & 1u << i) || node_usable(t)) {
 			continue;
 		}
 		node_describe(t, name, sizeof(name), info, sizeof(info));
 		op_status(-1, "🔗 Подключаюсь к узлу %s и узнаю плату…", name);
-		const char *err = ble_comp_info(&t->ble, cfg()->ble_pin, &c);
+		const char *err = ask_node(t);
 
-		if (!err && !fw_nrf_board(c.board)) {
-			err = fw_esp_board(c.board) ? "это ESP32, такие компаньоны по BLE я пока не обновляю"
-						    : "плата мне незнакома, прошить её не смогу";
-		}
 		if (!err) {
-			memcpy(t->board, c.board, sizeof(t->board));
-			memcpy(t->ver, c.ver, sizeof(t->ver));
 			continue;
 		}
 		n += snprintf(res + n, sizeof(res) - n, "%s❌ %s: %s", n ? "\n" : "", name, err);
@@ -511,6 +616,7 @@ static const char *enter_ota(target_t *t, bool *touched)
 	}
 	t->ble = dfu;
 	t->ver[0] = 0; /* версию скоро сменим */
+	t->asked = 0;
 	if (fw_dfu_conflict(fw_store_get()->board, dfu.name)) {
 		err = ble_dfu_leave(&dfu);
 		return err ? "Загрузчик от другой платы, прошивать не стал. Узел ждёт в режиме OTA"

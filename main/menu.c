@@ -51,7 +51,7 @@ typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S
 
 /* Что сделать с выбранным пунктом. */
 typedef enum {
-	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
+	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_ASK, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
 	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
@@ -192,6 +192,9 @@ static void build_nodes(void)
 	for (int i = 0; i < nodes_count(); i++) {
 		node_title(i, t, sizeof(t));
 		add(C_NODE, i, signal_of(node_get(i)), "%s%.80s", node_ready(node_get(i)) ? "OTA: " : "", t);
+	}
+	if (nodes_own()) {
+		add(C_ASK, 0, 0, "Узнать заряд: %d", nodes_own());
 	}
 	add(C_SCAN, 0, 0, "Искать снова");
 	add(C_BACK, 0, 0, "Назад");
@@ -689,6 +692,7 @@ static void choose(void)
 		s_rel_tried = false;
 		job("scan", 0, "", A_NODES, 0, true);
 		break;
+	case C_ASK: job("ask", 0, "", A_STAY, 0, false); break;
 	case C_NODE: open_node(arg); break;
 	case C_NODE_FILE: ask_flash(top()->arg, arg); break;
 	case C_LEAVE: ask("leave", arg, "", A_ROOT, "Да, вернуть", "Узел запустит прежнюю прошивку"); break;

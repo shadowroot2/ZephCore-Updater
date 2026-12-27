@@ -142,13 +142,16 @@ static void last_line(const target_t *t, char *out, size_t len)
 
 /* ---------- Поиск ---------- */
 
-static void do_scan(void)
+static void show_nodes(int msg, const char *note)
 {
 	EXT_RAM_BSS_ATTR static char text[4096];
-	int msg = begin("🔍 Ищу, около 10 секунд…");
-	int ready = nodes_scan();
+	const int own = nodes_own();
+	int ready = 0;
 	cJSON *kb = NULL;
 
+	while (ready < nodes_count() && node_ready(node_get(ready))) {
+		ready++;
+	}
 	s_scan = nodes_scan_id();
 	s_sel = -1;
 
@@ -170,6 +173,10 @@ static void do_scan(void)
 		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, node_dot(t),
 			      name, info[0] ? "\n     " : "", info, last);
 	}
+	if (note) {
+		n += snprintf(text + n, sizeof(text) - n, "\n%.600s\n", note);
+		n = n < (int)sizeof(text) ? n : (int)sizeof(text) - 1;
+	}
 	snprintf(text + n, sizeof(text) - n, "\n%s",
 		 !nodes_count() ? "🤷 Никого не нашёл. Отправь узлу start ota и ищи снова."
 		 : nodes_count() > ready
@@ -180,8 +187,30 @@ static void do_scan(void)
 		kb = row(kb, "📋 Прошить несколько…", 'Q', 0);
 		kb = row(kb, "🚀 Прошить все…", 'a', 0);
 	}
+	if (own) {
+		char btn[64];
+
+		snprintf(btn, sizeof(btn), "🔋 Узнать заряд и версию: %d", own);
+		kb = row(kb, btn, 'z', 0);
+	}
 	kb = row(kb, "🔄 Искать снова", 's', 0);
 	show(msg, text, kb);
+}
+
+static void do_scan(void)
+{
+	int msg = begin("🔍 Ищу, около 10 секунд…");
+
+	nodes_scan();
+	show_nodes(msg, NULL);
+}
+
+/* Заряд и версия своих компаньонов. Номера узлов прежние, поэтому список показываем тот же. */
+static void do_battery(void)
+{
+	int msg = begin("🔋 Подключаюсь к своим компаньонам, несколько секунд на каждый…");
+
+	show_nodes(msg, nodes_ask());
 }
 
 /* Узел и скачанный файл известны: спросить подтверждение. */
@@ -1156,6 +1185,8 @@ static void on_callback(cJSON *cb)
 	s_cb_msg = cJSON_IsNumber(mid) ? mid->valueint : 0;
 	if (act == 's') {
 		do_scan();
+	} else if (act == 'z') {
+		do_battery();
 	} else if (act == 'd') {
 		do_release_file(i);
 	} else if (on_queue_button(act, i) || on_lib_button(act, i)) {

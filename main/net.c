@@ -27,6 +27,10 @@ bool net_on_node(void) { return s_node; }
 bool net_connected(void) { return s_ev && (xEventGroupGetBits(s_ev) & EV_IP); }
 int net_last_reason(void) { return s_reason; }
 
+static volatile uint32_t s_epoch;
+
+uint32_t net_epoch(void) { return s_epoch; }
+
 static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 {
 	if (base == IP_EVENT && id == IP_EVENT_STA_GOT_IP) {
@@ -37,6 +41,7 @@ static void on_event(void *arg, esp_event_base_t base, int32_t id, void *data)
 		wifi_event_sta_disconnected_t *d = data;
 
 		s_reason = d->reason;
+		s_epoch = s_epoch + 1;
 		ESP_LOGW(TAG, "отключились, причина %d", d->reason);
 		xEventGroupClearBits(s_ev, EV_IP);
 		xEventGroupSetBits(s_ev, EV_DOWN);

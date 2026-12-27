@@ -27,5 +27,7 @@ bool net_local_start(void);
 int net_local_clients(void);
 /* Поискать роутер ms миллисекунд. Нашёлся - своя сеть закрывается. */
 bool net_local_try_home(uint32_t ms);
+/* Растёт с каждым отключением от WiFi: соединения, открытые раньше, уже ненадёжны. */
+uint32_t net_epoch(void);
 /* Код последнего отключения (wifi_err_reason_t). */
 int net_last_reason(void);
