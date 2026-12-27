@@ -1726,7 +1726,11 @@ static void bot_task(void *arg)
 /* У задачи питания стек в PSRAM, ей во flash нельзя. */
 static void low_save_task(void *arg)
 {
-	outbox_add("🪫 Аккумулятор разрядился, обновлятор выключился");
+	char text[160], up[32];
+
+	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
+	snprintf(text, sizeof(text), "🪫 Аккумулятор разрядился, обновлятор выключился\n\n⏱ Проработал %s", up);
+	outbox_add(text);
 	xTaskNotifyGive((TaskHandle_t)arg);
 	vTaskDelete(NULL);
 }
