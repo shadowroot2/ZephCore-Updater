@@ -216,6 +216,22 @@ static void result(char *out, size_t len, const char *s)
 	}
 }
 
+/* "2 д 3 ч", "3 ч 15 мин", "15 мин" */
+void ui_uptime(char *out, size_t len, int64_t sec)
+{
+	const int min = (int)(sec / 60), h = min / 60, d = h / 24;
+
+	if (d) {
+		snprintf(out, len, "%d д %d ч", d, h % 24);
+	} else if (h) {
+		snprintf(out, len, "%d ч %d мин", h, min % 60);
+	} else if (min) {
+		snprintf(out, len, "%d мин", min);
+	} else {
+		snprintf(out, len, "меньше минуты");
+	}
+}
+
 void ui_short(char *out, size_t len, const char *text, bool res)
 {
 	const char *node = strstr(text, "Узел "), *of = node ? strstr(node, " из ") : NULL;

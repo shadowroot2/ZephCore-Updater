@@ -443,6 +443,11 @@ void ui_render(const ui_t *u, uint16_t *px)
 		bar(u, "ВЫКЛЮЧАЮСЬ", DARK);
 		line(1, u->low ? "Аккумулятор сел," : "Включить: нажми", WHITE);
 		line(2, u->low ? "подключи зарядку" : "кнопку питания", WHITE);
+		char up[32], row[48];
+
+		ui_uptime(up, sizeof(up), u->uptime);
+		snprintf(row, sizeof(row), "Работал %s", up);
+		line(4, row, WHITE);
 		return;
 	}
 	if (u->sleeping) {

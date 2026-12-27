@@ -179,7 +179,17 @@ int main(int argc, char **argv)
 	shot("63-qr-setup", &u);
 	u = b, u.sleeping = true;
 	shot("65-sleep", &u);
-	u = b, u.leaving = true;
+	static const struct { int64_t s; const char *t; } UP[] = {
+		{ 0, "меньше минуты" }, { 59, "меньше минуты" }, { 60, "1 мин" }, { 3599, "59 мин" }, { 3600, "1 ч 0 мин" },
+		{ 86399, "23 ч 59 мин" }, { 86400, "1 д 0 ч" }, { 183600, "2 д 3 ч" },
+	};
+	for (size_t i = 0; i < sizeof(UP) / sizeof(UP[0]); i++) {
+		char up[32];
+
+		ui_uptime(up, sizeof(up), UP[i].s);
+		assert(!strcmp(up, UP[i].t));
+	}
+	u = b, u.leaving = true, u.uptime = 86399;
 	shot("66-leaving", &u);
 	u.low = true, u.batt = 5;
 	shot("66-low", &u);

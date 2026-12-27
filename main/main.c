@@ -22,6 +22,7 @@
 #include "nodes.h"
 #include "outbox.h"
 #include "tg.h"
+#include "ui.h"
 #include "web.h"
 
 #include "esp_app_desc.h"
@@ -1096,9 +1097,13 @@ static void ask_off(void)
 
 static void do_off(void)
 {
+	char up[32], text[160];
+
 	core_touch();
 	chat_flush(5000);
-	tg_send("⏻ Выключаюсь. Включить: кнопкой питания", NULL);
+	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
+	snprintf(text, sizeof(text), "⏻ Выключаюсь. Включить: кнопкой питания\n\n⏱ Проработал %s", up);
+	tg_send(text, NULL);
 	display_bye(BYE_OFF);
 	vTaskDelay(pdMS_TO_TICKS(15000));
 	tg_send("❌ Не получилось выключиться: экран не отвечает", NULL);
@@ -1731,7 +1736,7 @@ static void low_check(void)
 {
 	static int low;
 	const int pct = display_battery();
-	char text[160];
+	char text[256], up[32];
 
 	low = display_on_battery() && pct >= 0 && pct <= LOW_PCT ? low + 1 : 0;
 	/* Непроверенное обновление после выключения загрузчик счёл бы неудачным. */
@@ -1745,7 +1750,8 @@ static void low_check(void)
 		return;
 	}
 	ESP_LOGW(TAG, "заряд %d %%, выключаюсь", pct);
-	snprintf(text, sizeof(text), "🪫 Низкий заряд: %d%%, выключаюсь\n\nПодключи зарядку и включи кнопкой питания", pct);
+	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
+	snprintf(text, sizeof(text), "🪫 Низкий заряд: %d%%, выключаюсь\n\n⏱ Проработал %s\n\nПодключи зарядку и включи кнопкой питания", pct, up);
 
 	const bool sent = cfg()->tg && net_connected() && tg_online() && tg_send(text, NULL);
 

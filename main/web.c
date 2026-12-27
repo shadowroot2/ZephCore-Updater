@@ -36,6 +36,7 @@
 #include "portal.h"
 #include "release.h"
 #include "tg.h"
+#include "ui.h"
 
 static const char *TAG = "web";
 extern const char web_page[] asm("_binary_web_html_start");
@@ -253,7 +254,9 @@ static void job_task(void *arg)
 		op_result(true, "🔄 Перезагружаюсь");
 	} else if (strcmp(s_job.act, "off") == 0) {
 		off = true;
-		op_result(true, "⏻ Выключаюсь. Включить: кнопкой питания");
+		ui_uptime(name, sizeof(name), esp_timer_get_time() / 1000000);
+		snprintf(out, sizeof(out), "⏻ Выключаюсь. Включить: кнопкой питания\n\n⏱ Проработал %s", name);
+		op_result(true, out);
 	} else if (strcmp(s_job.act, "self") == 0) {
 		restart = core_self_update() == NULL;
 	} else {
@@ -521,9 +524,12 @@ static esp_err_t state_get(httpd_req_t *r)
 	}
 	cJSON *j = cJSON_CreateObject();
 	bool peek = op_peek();
+	char up[32];
 
 	op_get_status(&st);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
+	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
+	cJSON_AddStringToObject(j, "up", up);
 #if CONFIG_ZU_BOARD_STICKS3
 	cJSON_AddBoolToObject(j, "canOff", true);
 	if (display_battery() >= 0) { /* -1 - заряд не прочитался */

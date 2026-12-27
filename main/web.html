@@ -44,7 +44,7 @@ async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringif
 async function act(a,i,text){
   if(sending)return;
   const gen=S.gen;sending=true;err('');draw();
-  try{const d=await post('/api/do',{act:a,i,text,gen,now:Math.floor(Date.now()/1000)});if(d.err)err(d.err);else if(a==='reboot')gone='Обновлятор перезагружается, жду…';else if(a==='off')gone='Обновлятор выключен. Включить: кнопкой питания на нём';else if(a==='setup'||a==='wipe'||a==='wipeall')gone='Обновлятор перешёл в настройку. Подключись к сети ZephCore-Updater-Config, пароль '+(a==='setup'?'тот, что задан для сетей платы (сначала это zephcore)':'zephcore')+'. Страница откроется сама. Если нет, набери http://192.168.4.1'}
+  try{const d=await post('/api/do',{act:a,i,text,gen,now:Math.floor(Date.now()/1000)});if(d.err)err(d.err);else if(a==='reboot')gone='Обновлятор перезагружается, жду…';else if(a==='off')gone='Обновлятор выключен. Включить: кнопкой питания на нём. Проработал '+S.up;else if(a==='setup'||a==='wipe'||a==='wipeall')gone='Обновлятор перешёл в настройку. Подключись к сети ZephCore-Updater-Config, пароль '+(a==='setup'?'тот, что задан для сетей платы (сначала это zephcore)':'zephcore')+'. Страница откроется сама. Если нет, набери http://192.168.4.1'}
   catch(e){err('Связь прервалась')}
   sending=false;drawn='';await load()}
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
@@ -134,6 +134,7 @@ function journal(a){
   a.append(c)}
 $('stop').onclick=async()=>{$('stop').disabled=true;$('stop').textContent='Остановлюсь после этого узла';try{await post('/api/stop',{})}catch(e){$('stop').disabled=false;err('Связь прервалась')}};
 function card(title){const s=el('section');if(title)s.append(el('h2','',title));return s}
+const upt=()=>'⏱ Работает: '+S.up;
 function draw(){
   if(!S)return;
   const busy=up!=null||S.busy;
@@ -145,6 +146,7 @@ function draw(){
   const p=up!=null?up:S.pct;if(p>=0)$('bar').value=p;else $('bar').removeAttribute('value');
   if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
   $('stop').hidden=!(S.busy&&S.batch);
+  if($('upt'))$('upt').textContent=upt(); /* время идёт, а остальное ради него не перерисовываем */
   const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
@@ -213,7 +215,7 @@ function draw(){
     el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
     el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}),
     el('button','dim','🧹 Стереть всё',()=>{if(confirm('Стереть ВСЁ: настройки, пароли, ключ Gemini, прошивки в памяти, журнал и подписи узлов? Вернуть их будет нельзя. Плата будет ждать новую настройку рядом с собой.'))act('wipeall')}));a.append(w);
-  const z=card('⏻ Питание');
+  const z=card('⏻ Питание'),ut=el('p','mut',upt());ut.id='upt';z.append(ut);
   z.append(el('button','dim','🔄 Перезагрузить',()=>{if(confirm('Перезагрузить обновлятор? Входить придётся заново.'))act('reboot')}));
   if(S.canOff)z.append(el('button','dim','⏻ Выключить',()=>{if(confirm('Выключить обновлятор? Отсюда его уже не включить: только кнопкой питания на самом Stick.'))act('off')}));
   a.append(z)}

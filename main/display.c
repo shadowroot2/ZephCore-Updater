@@ -424,6 +424,7 @@ static void leave(ui_t *u, bye_t why)
 	ESP_LOGI(TAG, "%s", why == BYE_REBOOT ? "перезагружаюсь" : why == BYE_LOW ? "выключаюсь: аккумулятор сел" : "выключаюсь");
 	u->leaving = true;
 	u->low = why == BYE_LOW;
+	u->uptime = esp_timer_get_time() / 1000000;
 	u->reboot = why == BYE_REBOOT;
 	ui_render(u, s_frame);
 	push();

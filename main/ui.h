@@ -58,6 +58,7 @@ typedef struct {
 	int found;      /* сколько узлов уже нашли; -1 - не ищем */
 	bool sleeping;  /* экран сейчас погаснет */
 	bool leaving;   /* сейчас выключимся */
+	int64_t uptime; /* сколько секунд проработали, для экрана выключения */
 	bool reboot;    /* не выключаемся, а перезагружаемся */
 	bool low;       /* выключаемся, потому что сел аккумулятор */
 	bool denied;    /* просили выключить, а идёт дело */
@@ -73,5 +74,6 @@ typedef struct {
 /* Строка QR-кода, по которой телефон подключится к WiFi. */
 void ui_wifi_qr(char *out, size_t len, const char *ssid, const char *pass);
 /* Сообщение для чата - коротко, чтобы поместилось на экран: result - итог дела, иначе его ход. */
+void ui_uptime(char *out, size_t len, int64_t sec);
 void ui_short(char *out, size_t len, const char *text, bool result);
 void ui_render(const ui_t *u, uint16_t *px);
