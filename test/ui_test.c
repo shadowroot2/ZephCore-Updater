@@ -136,7 +136,7 @@ int main(int argc, char **argv)
 	static ui_item_t yn[2] = { { "Нет", 0 }, { "Да, залить", 0 } };
 	{ /* всё, что узнали о компаньоне: пункт прокручивается до конца */
 		static ui_item_t bt[] = { { "Дача", UI_DOT_GREEN },
-			{ "MeshCore-Дача на крыше · T1000-E · v1.18.3-zephcore · заряд 78% (3,95 В)", UI_DOT_YELLOW } };
+			{ "MeshCore-Дача на крыше · T1000-E · v1.18.3-zephcore · 🔋 78% (3.95v)", UI_DOT_YELLOW } };
 
 		m = (ui_menu_t){ .title = "УЗЛЫ РЯДОМ", .items = bt, .n = 2, .sel = 1 };
 		shot("70-batt", &u);

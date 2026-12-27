@@ -209,18 +209,18 @@ bool node_alias(const uint8_t mac[6], char *out, size_t len)
 	return ok;
 }
 
-/* "v1.18.3 · заряд 78% (3,95 В)": что узнали о компаньоне. */
+/* "v1.18.3 · 🔋 78% (3.95v)": что узнали о компаньоне. Экран Stick эмодзи пропускает. */
 static void health(const target_t *t, char *out, size_t len)
 {
 	const char *sep = t->ver[0] ? " · " : "";
+	const unsigned v = t->mv / 1000, cv = t->mv % 1000 / 10;
 
 	if (!t->mv) {
 		snprintf(out, len, "%s", t->ver);
 	} else if (t->pct >= 0) {
-		snprintf(out, len, "%s%sзаряд %d%% (%u,%02u В)", t->ver, sep, t->pct, t->mv / 1000,
-			 t->mv % 1000 / 10);
+		snprintf(out, len, "%s%s%s %d%% (%u.%02uv)", t->ver, sep, t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv);
 	} else {
-		snprintf(out, len, "%s%s%u,%02u В", t->ver, sep, t->mv / 1000, t->mv % 1000 / 10);
+		snprintf(out, len, "%s%s🔋 %u.%02uv", t->ver, sep, v, cv);
 	}
 }
 
@@ -441,7 +441,7 @@ const char *nodes_ask(void)
 
 		health(t, h, sizeof(h));
 		n += snprintf(res + n, sizeof(res) - n, "%s%s %s: %s", n ? "\n" : "",
-			      !ok ? "❌" : t->mv && t->pct >= 0 && t->pct <= 30 ? "🪫" : "🔋", name,
+			      ok ? "✅" : "❌", name,
 			      !ok ? err : t->mv ? h : "заряд не сообщил");
 		n = n < (int)sizeof(res) ? n : (int)sizeof(res) - 1;
 		bad |= !ok;
