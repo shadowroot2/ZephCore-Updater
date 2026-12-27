@@ -191,7 +191,7 @@ static void build_nodes(void)
 	}
 	for (int i = 0; i < nodes_count(); i++) {
 		node_title(i, t, sizeof(t));
-		add(C_NODE, i, signal_of(node_get(i)), "%s%.80s", node_ready(node_get(i)) ? "OTA: " : "", t);
+		add(C_NODE, i, signal_of(node_get(i)), "%s%.150s", node_ready(node_get(i)) ? "OTA: " : "", t);
 	}
 	if (nodes_own()) {
 		add(C_ASK, 0, 0, "Узнать заряд: %d", nodes_own());

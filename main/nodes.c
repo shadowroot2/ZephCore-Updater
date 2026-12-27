@@ -209,7 +209,7 @@ bool node_alias(const uint8_t mac[6], char *out, size_t len)
 	return ok;
 }
 
-/* "v1.18.3 · заряд 78%": что узнали о компаньоне. */
+/* "v1.18.3 · заряд 78% (3,95 В)": что узнали о компаньоне. */
 static void health(const target_t *t, char *out, size_t len)
 {
 	const char *sep = t->ver[0] ? " · " : "";
@@ -217,7 +217,8 @@ static void health(const target_t *t, char *out, size_t len)
 	if (!t->mv) {
 		snprintf(out, len, "%s", t->ver);
 	} else if (t->pct >= 0) {
-		snprintf(out, len, "%s%sзаряд %d%%", t->ver, sep, t->pct);
+		snprintf(out, len, "%s%sзаряд %d%% (%u,%02u В)", t->ver, sep, t->pct, t->mv / 1000,
+			 t->mv % 1000 / 10);
 	} else {
 		snprintf(out, len, "%s%s%u,%02u В", t->ver, sep, t->mv / 1000, t->mv % 1000 / 10);
 	}
@@ -376,13 +377,15 @@ static const char *ask_node(target_t *t)
 	ble_comp_t c;
 	const char *err = ble_comp_info(&t->ble, cfg()->ble_pin, &c);
 
+	if (c.ver[0] || c.mv) { /* ответил, даже если прошить его не сможем: например, это обычная MeshCore */
+		memcpy(t->ver, c.ver, sizeof(t->ver));
+		t->mv = c.mv;
+		t->pct = c.pct;
+		t->asked = esp_timer_get_time();
+	}
 	if (err) {
 		return err;
 	}
-	memcpy(t->ver, c.ver, sizeof(t->ver));
-	t->mv = c.mv;
-	t->pct = c.pct;
-	t->asked = esp_timer_get_time();
 	if (!fw_nrf_board(c.board)) {
 		return fw_esp_board(c.board) ? "это ESP32, такие компаньоны по BLE я пока не обновляю"
 					     : "плата мне незнакома, прошить её не смогу";

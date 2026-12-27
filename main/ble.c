@@ -930,7 +930,8 @@ static const char *query(ble_comp_t *out)
 	return NULL;
 }
 
-/* Проценты считает сам узел: кривая разряда у плат разная. Не умеет - берём напряжение. */
+/* Проценты считает сам узел: кривая разряда у плат разная. Команда bat есть только в ZephCore, в MeshCore
+ * протокол отдаёт одно напряжение: тогда берём его. */
 static void battery(ble_comp_t *out)
 {
 	static const char CMD[] = "\x42" "bat"; /* CMD_RUN_CLI и строка */
@@ -958,13 +959,12 @@ static void battery(ble_comp_t *out)
 
 const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)
 {
+	memset(out, 0, sizeof(*out));
 	const char *err = comp_open(dev, pin);
 
 	if (!err) {
 		err = query(out);
-	}
-	if (!err) {
-		battery(out);
+		battery(out); /* его сообщит и прошивка, которая не принимает start ota */
 	}
 	link_close();
 	return err;

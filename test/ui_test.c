@@ -134,6 +134,21 @@ int main(int argc, char **argv)
 	u.tick = 45;
 	shot("43-nodes-moving", &u);
 	static ui_item_t yn[2] = { { "Нет", 0 }, { "Да, залить", 0 } };
+	{ /* всё, что узнали о компаньоне: пункт прокручивается до конца */
+		static ui_item_t bt[] = { { "Дача", UI_DOT_GREEN },
+			{ "MeshCore-Дача на крыше · T1000-E · v1.18.3-zephcore · заряд 78% (3,95 В)", UI_DOT_YELLOW } };
+
+		m = (ui_menu_t){ .title = "УЗЛЫ РЯДОМ", .items = bt, .n = 2, .sel = 1 };
+		shot("70-batt", &u);
+		for (int k = 0; k < 6; k++) {
+			char nm[16];
+
+			u.tick += 25;
+			snprintf(nm, sizeof(nm), "71-batt-%d", k);
+			shot(nm, &u);
+		}
+		u.tick -= 150;
+	}
 	m = (ui_menu_t){ .title = "ТОЧНО?", .items = yn, .n = 2, .sel = 1, .note = "XIAO nRF52840 · репитер\nв Репитер балкон на крыше дома" };
 	shot("44-confirm", &u);
 	m.n = 1, m.sel = 0;
