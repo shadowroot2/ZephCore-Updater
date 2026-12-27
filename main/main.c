@@ -1067,6 +1067,44 @@ static void do_wipe(void)
 	esp_restart();
 }
 
+static void ask_reboot(void)
+{
+	core_touch();
+	tg_send("🔄 Перезагрузить обновлятор?\n\nНапишу, когда снова буду на связи.",
+		row(row(NULL, "🔄 Да, перезагрузить", 'B', 0), "Отмена", 'n', 0));
+}
+
+static void do_reboot(void)
+{
+	core_touch();
+	chat_flush(5000); /* итог дела со страницы или экрана мог ещё не уйти */
+	tg_send("🔄 Перезагружаюсь…", NULL);
+#if CONFIG_ZU_BOARD_STICKS3
+	display_bye(BYE_REBOOT);
+	vTaskDelay(pdMS_TO_TICKS(10000)); /* экран не завёлся - перезагрузимся сами */
+#endif
+	esp_restart();
+}
+
+#if CONFIG_ZU_BOARD_STICKS3
+static void ask_off(void)
+{
+	core_touch();
+	tg_send("⏻ Выключить обновлятор?\n\n⚠️ Отсюда его уже не включить: только кнопкой питания на самом Stick.",
+		row(row(NULL, "⏻ Да, выключить", 'O', 0), "Отмена", 'n', 0));
+}
+
+static void do_off(void)
+{
+	core_touch();
+	chat_flush(5000);
+	tg_send("⏻ Выключаюсь. Включить: кнопкой питания", NULL);
+	display_bye(BYE_OFF);
+	vTaskDelay(pdMS_TO_TICKS(15000));
+	tg_send("❌ Не получилось выключиться: экран не отвечает", NULL);
+}
+#endif
+
 /* Вопрос по документации. Кнопки прежних сообщений остаются рабочими. */
 static void do_ask(const char *question)
 {
@@ -1103,7 +1141,7 @@ static void show_ai(int msg)
 
 static void on_text(const char *t)
 {
-	char text[2048];
+	char text[2560];
 
 	if (strcmp(t, "/scan") == 0) {
 		do_scan();
@@ -1115,6 +1153,12 @@ static void on_text(const char *t)
 		do_check();
 	} else if (strcmp(t, "/setup") == 0) {
 		ask_setup();
+	} else if (strcmp(t, "/reboot") == 0) {
+		ask_reboot();
+#if CONFIG_ZU_BOARD_STICKS3
+	} else if (strcmp(t, "/poweroff") == 0) {
+		ask_off();
+#endif
 	} else if (strcmp(t, "/name") == 0 || strncmp(t, "/name ", 6) == 0) {
 		set_alias(t + 5);
 	} else if (strcmp(t, "/ai") == 0) {
@@ -1142,7 +1186,12 @@ static void on_text(const char *t)
 			 "🔧 Сменить WiFi, бота или пароль: /setup\n"
 			 "💾 Прошивки в памяти: /files\n"
 			 "📒 Журнал прошивок: /log\n"
-			 "⬆️ Обновить сам обновлятор: /update\n\n"
+			 "⬆️ Обновить сам обновлятор: /update\n"
+			 "🔄 Перезагрузить: /reboot\n"
+#if CONFIG_ZU_BOARD_STICKS3
+			 "⏻ Выключить: /poweroff\n"
+#endif
+			 "\n"
 			 "🧠 %s\n\n"
 			 "⚠️ Узлам на nRF52 нужен загрузчик OTAFIX. Со штатным обновление "
 			 "по воздуху может не сработать. Поставь его заранее по USB, "
@@ -1210,6 +1259,12 @@ static void on_callback(cJSON *cb)
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
 		do_setup(act == 'e');
+	} else if (act == 'B') {
+		do_reboot();
+#if CONFIG_ZU_BOARD_STICKS3
+	} else if (act == 'O') {
+		do_off();
+#endif
 	} else if (act == 'E') {
 		ask_wipe();
 	} else if (act == 'T') {
@@ -1325,6 +1380,7 @@ static void button_task(void *arg)
 static void set_commands(void)
 {
 	static const struct { const char *cmd, *text; } CMDS[] = {
+		{ "start", "📡 Справка" },
 		{ "scan", "🔍 Поиск устройств и обновление" },
 		{ "name", "🏷 Подписать узел: /name 2 Репитер балкон" },
 		{ "files", "💾 Прошивки в памяти" },
@@ -1332,7 +1388,10 @@ static void set_commands(void)
 		{ "ai", "🧠 ИИ-помощник: включить или выключить" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
-		{ "start", "📡 Справка" },
+		{ "reboot", "🔄 Перезагрузить обновлятор" },
+#if CONFIG_ZU_BOARD_STICKS3
+		{ "poweroff", "⏻ Выключить обновлятор" },
+#endif
 	};
 	cJSON *b = cJSON_CreateObject(), *root;
 	cJSON *list = cJSON_AddArrayToObject(b, "commands");

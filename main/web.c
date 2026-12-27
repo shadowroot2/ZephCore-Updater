@@ -18,6 +18,7 @@
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
+#include "esp_ota_ops.h"
 #include "esp_netif.h"
 #include "esp_random.h"
 #include "esp_system.h"
@@ -142,7 +143,7 @@ static void job_task(void *arg)
 	EXT_RAM_BSS_ATTR static char out[1536];
 	char name[64], info[128];
 	const fw_info_t *fw = fw_store_get();
-	bool restart = false, quiet = false, wipe_flash = false, keep = false;
+	bool restart = false, off = false, quiet = false, wipe_flash = false, keep = false;
 
 	chat_begin();
 	if (strcmp(s_job.act, "scan") == 0) {
@@ -247,6 +248,12 @@ static void job_task(void *arg)
 		snprintf(out, sizeof(out), err ? "❌ %s" : "🧹 Всё стёрто. Подключись к сети %s (пароль " AP_PASS_DEFAULT ") и настрой плату заново",
 			 err ? err : PORTAL_SSID);
 		op_result(!err, out);
+	} else if (strcmp(s_job.act, "reboot") == 0) {
+		restart = true;
+		op_result(true, "🔄 Перезагружаюсь");
+	} else if (strcmp(s_job.act, "off") == 0) {
+		off = true;
+		op_result(true, "⏻ Выключаюсь. Включить: кнопкой питания");
 	} else if (strcmp(s_job.act, "self") == 0) {
 		restart = core_self_update() == NULL;
 	} else {
@@ -278,6 +285,16 @@ static void job_task(void *arg)
 		}
 		esp_restart();
 	}
+#if CONFIG_ZU_BOARD_STICKS3
+	if (off) {
+		vTaskDelay(pdMS_TO_TICKS(3000));
+		chat_flush(15000);
+		display_bye(BYE_OFF);
+		vTaskDelay(pdMS_TO_TICKS(15000));
+		op_result(false, "❌ Не получилось выключиться: экран не отвечает");
+	}
+#endif
+	(void)off;
 	op_end();
 	vTaskDelete(NULL);
 }
@@ -508,6 +525,7 @@ static esp_err_t state_get(httpd_req_t *r)
 	op_get_status(&st);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
 #if CONFIG_ZU_BOARD_STICKS3
+	cJSON_AddBoolToObject(j, "canOff", true);
 	if (display_battery() >= 0) { /* -1 - заряд не прочитался */
 		cJSON_AddNumberToObject(j, "batt", display_battery());
 		cJSON_AddBoolToObject(j, "usb", !display_on_battery());
@@ -628,6 +646,18 @@ static const char *check_job(const char *act, int i, const char *text)
 	if (strcmp(act, "setup") == 0 || strcmp(act, "wipe") == 0 ||
 	    strcmp(act, "wipeall") == 0) {
 		return NULL;
+	}
+	if (strcmp(act, "reboot") == 0 || strcmp(act, "off") == 0) {
+		esp_ota_img_states_t st = ESP_OTA_IMG_VALID;
+
+#if !CONFIG_ZU_BOARD_STICKS3
+		if (act[0] == 'o') {
+			return "Эта плата сама выключиться не умеет";
+		}
+#endif
+		/* Непроверенное обновление после перезапуска загрузчик счёл бы неудачным и вернул прежнюю версию. */
+		esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
+		return st == ESP_OTA_IMG_PENDING_VERIFY ? "Проверяю обновление, попробуй через минуту" : NULL;
 	}
 	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 ||
 	    strcmp(act, "check") == 0) {

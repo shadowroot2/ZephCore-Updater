@@ -44,7 +44,7 @@ async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringif
 async function act(a,i,text){
   if(sending)return;
   const gen=S.gen;sending=true;err('');draw();
-  try{const d=await post('/api/do',{act:a,i,text,gen,now:Math.floor(Date.now()/1000)});if(d.err)err(d.err);else if(a==='setup'||a==='wipe'||a==='wipeall')gone='Обновлятор перешёл в настройку. Подключись к сети ZephCore-Updater-Config, пароль '+(a==='setup'?'тот, что задан для сетей платы (сначала это zephcore)':'zephcore')+'. Страница откроется сама. Если нет, набери http://192.168.4.1'}
+  try{const d=await post('/api/do',{act:a,i,text,gen,now:Math.floor(Date.now()/1000)});if(d.err)err(d.err);else if(a==='reboot')gone='Обновлятор перезагружается, жду…';else if(a==='off')gone='Обновлятор выключен. Включить: кнопкой питания на нём';else if(a==='setup'||a==='wipe'||a==='wipeall')gone='Обновлятор перешёл в настройку. Подключись к сети ZephCore-Updater-Config, пароль '+(a==='setup'?'тот, что задан для сетей платы (сначала это zephcore)':'zephcore')+'. Страница откроется сама. Если нет, набери http://192.168.4.1'}
   catch(e){err('Связь прервалась')}
   sending=false;drawn='';await load()}
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
@@ -206,12 +206,17 @@ function draw(){
   u.append(el('p','mut','Прошивка этой платы, версия '+S.ver+(S.upd?'\n🆕 Вышла версия '+S.upd:S.checked?', последняя':'')));
   if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
-  u.append(el('button','dim','📎 Обновить из файла',pick));a.append(u);
+  u.append(el('button','dim','📎 Обновить из файла',pick));
+  a.append(u);
   const w=card('🔧 Настройка');
   w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),
     el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
     el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}),
-    el('button','dim','🧹 Стереть всё',()=>{if(confirm('Стереть ВСЁ: настройки, пароли, ключ Gemini, прошивки в памяти, журнал и подписи узлов? Вернуть их будет нельзя. Плата будет ждать новую настройку рядом с собой.'))act('wipeall')}));a.append(w)}
+    el('button','dim','🧹 Стереть всё',()=>{if(confirm('Стереть ВСЁ: настройки, пароли, ключ Gemini, прошивки в памяти, журнал и подписи узлов? Вернуть их будет нельзя. Плата будет ждать новую настройку рядом с собой.'))act('wipeall')}));a.append(w);
+  const z=card('⏻ Питание');
+  z.append(el('button','dim','🔄 Перезагрузить',()=>{if(confirm('Перезагрузить обновлятор? Входить придётся заново.'))act('reboot')}));
+  if(S.canOff)z.append(el('button','dim','⏻ Выключить',()=>{if(confirm('Выключить обновлятор? Отсюда его уже не включить: только кнопкой питания на самом Stick.'))act('off')}));
+  a.append(z)}
 async function load(){
   try{
     const c=new AbortController(),t=setTimeout(()=>c.abort(),8000);
