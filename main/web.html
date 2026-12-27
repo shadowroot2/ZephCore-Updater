@@ -159,15 +159,17 @@ function draw(){
     const s=card('Новая версия обновлятора');s.append(el('p','','📦 '+S.fw),
       el('button','go','Обновить обновлятор',()=>{if(confirm('Поставить эту версию? Обновлятор перезагрузится, входить придётся заново.'))act('self')}));a.append(s)}
   const n=S.nodes||[],s=card('Узлы рядом');
-  n.forEach((x,i)=>{
-    if(i===0&&x.ready)s.append(el('h3','','🚀 Ждут прошивку'));
-    if(!x.ready&&(i===0||n[i-1].ready))s.append(el('h3','','📱 Компаньоны, переведу в OTA сам'));
+  /* После заливки узел становится обычным, а номер у него прежний: группы собираем сами. */
+  const o=n.map((x,i)=>({x,i})).sort((a,b)=>b.x.ready-a.x.ready);
+  o.forEach(({x,i},k)=>{
+    if(k===0&&x.ready)s.append(el('h3','','🚀 Ждут прошивку'));
+    if(!x.ready&&(k===0||o[k-1].x.ready))s.append(el('h3','','📱 Компаньоны, переведу в OTA сам'));
     const e=el('button','node',x.dot+' '+x.name,()=>{many=false;sel=sel===i?-1:i;err('');draw();if(sel===i&&!x.usable)act('learn',0,''+i)});
     e.setAttribute('aria-pressed',sel===i);
     if(x.info)e.append(el('small','',x.info));
     if(x.last)e.append(el('small','','📒 '+(x.lastOk?'':'не удалось: ')+x.last+', '+when(x.lastAt)));s.append(e)});
   if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Поиск устройств».'));
-  else if(!n[n.length-1].ready)s.append(el('p','mut','К компаньону подключусь по Bluetooth с PIN из настроек, телефон от него отключи. Репитеру сначала отправь start ota.'));
+  else if(n.some(x=>!x.ready))s.append(el('p','mut','К компаньону подключусь по Bluetooth с PIN из настроек, телефон от него отключи. Репитеру сначала отправь start ota.'));
   if(n.length<2)many=false;
   if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;all=false;sel=-1;q={};draw()}),
     el('button','','🚀 Прошить все',()=>{many=all=true;sel=-1;q={};n.forEach((x,i)=>{q[i]={file:'',on:true,want:true}});draw()}));

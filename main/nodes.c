@@ -303,7 +303,9 @@ static void remember(target_t *t, const target_t *old, int n)
 	node_mac(t, a);
 	for (int i = 0; i < n; i++) {
 		node_mac(&old[i], b);
-		if (!old[i].wifi && old[i].comp && memcmp(a, b, 6) == 0) {
+		/* Не всякий загрузчик меняет MAC: тогда у обоих режимов он один. */
+		if (!old[i].wifi && !t->wifi && old[i].comp &&
+		    (memcmp(a, b, 6) == 0 || memcmp(t->ble.addr, old[i].ble.addr, 6) == 0)) {
 			t->comp = true;
 			memcpy(t->board, old[i].board, sizeof(t->board));
 			if (!t->air[0]) {
@@ -371,18 +373,38 @@ int nodes_scan(void)
 	return ready;
 }
 
-/* Подключиться к компаньону и записать, что он о себе сообщил. */
+/* Записать, что компаньон о себе сообщил. */
+static void keep(target_t *t, const ble_comp_t *c)
+{
+	if (!c->ver[0] && !c->mv) {
+		return; /* не ответил */
+	}
+	memcpy(t->ver, c->ver, sizeof(t->ver));
+	t->mv = c->mv;
+	t->pct = c->pct;
+	t->asked = esp_timer_get_time();
+}
+
+/* Узел вышел из загрузчика: в списке он сразу снова обычный компаньон, без нового поиска. */
+static void back_to_app(target_t *t, const ble_dev_t *app)
+{
+	if (app->addr_type == 0xFF) { /* в эфире не видели */
+		return;
+	}
+	t->ble = *app;
+	t->comp = true;
+	if (app->name[0]) {
+		strlcpy(t->air, app->name, sizeof(t->air));
+	}
+}
+
+/* Подключиться к компаньону и узнать плату, версию и заряд. */
 static const char *ask_node(target_t *t)
 {
 	ble_comp_t c;
 	const char *err = ble_comp_info(&t->ble, cfg()->ble_pin, &c);
 
-	if (c.ver[0] || c.mv) { /* ответил, даже если прошить его не сможем: например, это обычная MeshCore */
-		memcpy(t->ver, c.ver, sizeof(t->ver));
-		t->mv = c.mv;
-		t->pct = c.pct;
-		t->asked = esp_timer_get_time();
-	}
+	keep(t, &c); /* даже если прошить его не сможем: например, это обычная MeshCore */
 	if (err) {
 		return err;
 	}
@@ -403,7 +425,7 @@ static bool own(const target_t *t)
 		return false;
 	}
 	node_mac(t, mac);
-	return t->asked || ble_comp_known(&t->ble) || jrn_last(mac) || node_alias(mac, name, sizeof(name)) ||
+	return t->asked || ble_comp_known(&t->ble) || jrn_node(t) || node_alias(mac, name, sizeof(name)) ||
 	       node_alias(t->ble.addr, name, sizeof(name));
 }
 
@@ -635,8 +657,9 @@ const char *node_note(void) { return s_note; }
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 {
 	ble_dev_t app;
+	ble_comp_t info = { 0 };
 	bool hello = false;
-	char ver[21] = "";
+	char *ver = info.ver;
 
 	s_note[0] = 0;
 	target_t t = s_dev[i];
@@ -687,7 +710,13 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 	utf8_clean(node);
 	if (hello) {
 		on_progress(NODE_HELLO);
-		const char *e = ble_comp_hello(&t.ble, &app, cfg()->ble_pin, ver, sizeof(ver));
+		const char *e = ble_comp_hello(&t.ble, &app, cfg()->ble_pin, &info);
+
+		back_to_app(&s_dev[i], &app);
+		keep(&s_dev[i], &info);
+		if (fw_nrf_board(info.board)) {
+			memcpy(s_dev[i].board, info.board, sizeof(s_dev[i].board));
+		}
 
 		if (e) { /* прошивка на месте, поэтому это не ошибка заливки */
 			ESP_LOGW(TAG, "после прошивки: %s", e);
@@ -723,6 +752,7 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len)
 {
 	const target_t t = s_dev[i];
+	ble_dev_t app;
 	bool back = false;
 
 	if (t.wifi || !t.ble.dfu) {
@@ -738,7 +768,10 @@ bool node_leave(int i, node_progress_fn cb, char *out, size_t len)
 	if (!err) {
 		on_progress(NODE_CHECK);
 		led_set(LED_SCAN);
-		back = ble_dfu_came_back(&t.ble, NULL);
+		back = ble_dfu_came_back(&t.ble, &app);
+		if (!back) {
+			back_to_app(&s_dev[i], &app);
+		}
 	}
 	led_set(err || back ? LED_ERROR : LED_OK);
 	ESP_LOGI(TAG, "возврат: %s", err ? err : back ? "снова в загрузчике" : "успех");

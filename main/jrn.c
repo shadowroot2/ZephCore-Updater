@@ -105,6 +105,16 @@ const jrn_t *jrn_last(const uint8_t mac[6])
 	return NULL;
 }
 
+const jrn_t *jrn_node(const target_t *t)
+{
+	uint8_t mac[6];
+
+	node_mac(t, mac);
+	const jrn_t *a = jrn_last(mac), *b = t->wifi ? NULL : jrn_last(t->ble.addr);
+
+	return !a || (b && b < a) ? b : a; /* новые записи в начале */
+}
+
 bool jrn_is_last(int i) { return jrn_last(s_log[i].mac) == &s_log[i]; }
 
 const char *jrn_other_build(const jrn_t *j)

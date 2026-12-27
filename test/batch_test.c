@@ -25,7 +25,8 @@ int nodes_count(void) { return ndev; }
 const target_t *node_get(int i) { return &dev[i]; }
 bool node_ready(const target_t *t) { return t->ble.dfu; }
 bool node_usable(const target_t *t) { return t->ble.dfu || (t->comp && t->board[0]); }
-void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, t->ble.addr, 6); }
+static bool shift; /* как на плате: ключ - MAC загрузчика, на единицу больше */
+void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, t->ble.addr, 6); out[0] += shift && !t->ble.dfu; }
 bool node_alias(const uint8_t m[6], char *o, size_t n) { (void)m; if (alias) snprintf(o, n, "Балкон"); return alias; }
 bool node_fits_name(const target_t *t, const char *f) { return t->board[0] ? fw_name_fits_board(f, t->board) : fw_name_fits_dfu(f, t->ble.name); }
 void node_describe(const target_t *t, char *n, size_t nl, char *i, size_t il)
@@ -77,6 +78,22 @@ int main(void)
 
 	node(0, "4631_DFU", true); node(1, "4631_DFU", true); node(2, "XIAO_DFU", true);
 	reset();
+	{ /* узел в обычном режиме находит свою запись, менял загрузчик MAC или нет */
+		const uint8_t same[6] = { 1 }, next[6] = { 2 };
+
+		dev[0].ble.dfu = false;
+		shift = true;
+		assert(!jrn_node(&dev[0]));
+		jrn_add(same, 1, "A", "a.zip", NULL);
+		assert(jrn_node(&dev[0]) && !strcmp(jrn_node(&dev[0])->file, "a.zip"));
+		jrn_add(next, 1, "A", "b.zip", NULL);
+		assert(!strcmp(jrn_node(&dev[0])->file, "b.zip"));
+		jrn_add(same, 1, "A", "c.zip", NULL);
+		assert(!strcmp(jrn_node(&dev[0])->file, "c.zip"));
+		shift = false;
+		dev[0].ble.dfu = true;
+		reset();
+	}
 	assert(batch_default(0) == BATCH_NONE);
 	L("rak4631-repeater-OTA-1.zip", 10, false);
 	assert(batch_default(0) == 0 && batch_default(2) == BATCH_NONE);

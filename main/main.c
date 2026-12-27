@@ -127,11 +127,8 @@ static void set_alias(const char *arg)
 /* Что стояло на узле по журналу: "\n     📒 файл, 3 ч назад". Пусто, если его не прошивали. */
 static void last_line(const target_t *t, char *out, size_t len)
 {
-	uint8_t mac[6];
 	char age[40];
-
-	node_mac(t, mac);
-	const jrn_t *j = jrn_last(mac);
+	const jrn_t *j = jrn_node(t);
 
 	out[0] = 0;
 	if (j) {
@@ -149,25 +146,32 @@ static void show_nodes(int msg, const char *note)
 	int ready = 0;
 	cJSON *kb = NULL;
 
-	while (ready < nodes_count() && node_ready(node_get(ready))) {
-		ready++;
+	for (int i = 0; i < nodes_count(); i++) {
+		ready += node_ready(node_get(i));
 	}
 	s_scan = nodes_scan_id();
 	s_sel = -1;
 
 	int n = snprintf(text, sizeof(text), "📡 Узлы рядом\n");
 
-	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 600; i++) {
+	/* Сначала ждущие прошивку. После заливки узел становится обычным, а номер у него прежний,
+	 * поэтому номера могут идти не подряд. */
+	for (int k = 0, shown = 0; k < 2 * nodes_count() && n < (int)sizeof(text) - 600; k++) {
+		const int i = k % nodes_count();
 		const target_t *t = node_get(i);
+		const bool dfu = node_ready(t);
 		char name[64], info[128], btn[96], last[192] = "";
 
+		if (dfu != (k < nodes_count())) {
+			continue;
+		}
 		node_describe(t, name, sizeof(name), info, sizeof(info));
-		if (i == 0 && ready) {
+		if (dfu && !shown++) {
 			n += snprintf(text + n, sizeof(text) - n, "\n🚀 Ждут прошивку\n");
-		} else if (i == ready) {
+		} else if (!dfu && shown++ == ready) {
 			n += snprintf(text + n, sizeof(text) - n, "\n📱 Компаньоны, переведу в OTA сам\n");
 		}
-		snprintf(btn, sizeof(btn), "%s%d. %s", i < ready ? "" : "📱 ", i + 1, name);
+		snprintf(btn, sizeof(btn), "%s%d. %s", dfu ? "" : "📱 ", i + 1, name);
 		kb = row(kb, btn, 'p', i);
 		last_line(t, last, sizeof(last));
 		n += snprintf(text + n, sizeof(text) - n, "%d. %s %s%s%s%s\n", i + 1, node_dot(t),

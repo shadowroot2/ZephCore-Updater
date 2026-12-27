@@ -441,10 +441,7 @@ static cJSON *node_json(int i)
 		}
 	}
 	{
-		uint8_t mac[6];
-
-		node_mac(t, mac);
-		const jrn_t *l = jrn_last(mac);
+		const jrn_t *l = jrn_node(t);
 		const int src = batch_default(i);
 
 		if (l) {

@@ -1033,12 +1033,11 @@ const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *b
 	return err ? err : wait_dfu(dev, dfu);
 }
 
-const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, char *ver, uint32_t vlen)
+const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, ble_comp_t *out)
 {
 	static ble_dev_t found[12];
-	ble_comp_t info = { 0 };
 
-	ver[0] = 0;
+	memset(out, 0, sizeof(*out));
 	/* Первый запуск новой сборки бывает долгим: поищем ещё. */
 	for (int k = 0; k < 4 && app->addr_type == NO_ADDR; k++) {
 		int n = ble_scan(found, 12, 5000);
@@ -1057,8 +1056,8 @@ const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, c
 	if (err) {
 		return err;
 	}
-	(void)query(&info); /* версия - только для сообщения */
-	snprintf(ver, vlen, "%s", info.ver);
+	(void)query(out); /* для сообщения и списка узлов, на часы и advert не влияет */
+	battery(out);
 
 	const time_t now = time(NULL);
 	const uint32_t t = now > 1700000000 ? (uint32_t)now : 0; /* без интернета своих часов нет */

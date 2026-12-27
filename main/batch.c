@@ -50,10 +50,7 @@ bool batch_src_ok(int node, int src)
 
 bool batch_has(int node, int src)
 {
-	uint8_t mac[6];
-
-	node_mac(node_get(node), mac);
-	const jrn_t *j = jrn_last(mac);
+	const jrn_t *j = jrn_node(node_get(node));
 
 	return j && j->ok && strcmp(j->file, batch_src_name(src)) == 0;
 }
@@ -117,15 +114,13 @@ int batch_stale(const lib_file_t *f, int n, const char *name)
 int batch_default(int node)
 {
 	const target_t *t = node_get(node);
-	uint8_t mac[6];
 	int fit = BATCH_NONE, fits = 0, star = -1, stars = 0, same = -1, sames = 0;
 	bool other = false; /* есть файлы этой платы, но для другой роли */
 
 	if (!node_usable(t)) {
 		return t->comp ? BATCH_LEARN : BATCH_NONE;
 	}
-	node_mac(t, mac);
-	const jrn_t *j = jrn_last(mac);
+	const jrn_t *j = jrn_node(t);
 
 	if (j && !role_ok(t, j->file)) {
 		j = NULL; /* роль с тех пор сменили без нас */

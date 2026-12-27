@@ -41,7 +41,7 @@ const char *ble_dfu_leave(const ble_dev_t *dev);
  * app, если не NULL: сюда попадёт этот же узел, запустившийся компаньоном; не увидели - addr_type 0xFF. */
 bool ble_dfu_came_back(const ble_dev_t *dev, ble_dev_t *app);
 /* Компаньон после прошивки: выставить часы и отправить advert на всю сеть. app - из
- * ble_dfu_came_back(). ver - его версия или "". NULL, если получилось всё. */
-const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, char *ver, uint32_t vlen);
+ * ble_dfu_came_back(). out - что он о себе сообщил, пусто - не ответил. NULL, если получилось всё. */
+const char *ble_comp_hello(const ble_dev_t *dfu, ble_dev_t *app, uint32_t pin, ble_comp_t *out);
 /* Версия загрузчика из последнего соединения или "". */
 const char *ble_dfu_bootloader(void);

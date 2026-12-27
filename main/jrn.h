@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "nodes.h"
+
 #define JRN_MAX 50
 
 typedef struct {
@@ -24,6 +26,8 @@ const jrn_t *jrn_get(int i); /* 0 - самая новая запись */
 uint32_t jrn_rev(void);      /* меняется с каждой записью */
 /* Последняя запись об узле или NULL. */
 const jrn_t *jrn_last(const uint8_t mac[6]);
+/* То же для узла рядом. Загрузчик обычно прибавляет к MAC единицу, но не всякий: ищем по обоим адресам. */
+const jrn_t *jrn_node(const target_t *t);
 /* Эта запись - последняя для своего узла. */
 bool jrn_is_last(int i);
 /* В релизе та же прошивка, но другой сборки: имя файла, иначе NULL. */
