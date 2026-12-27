@@ -181,6 +181,8 @@ int main(int argc, char **argv)
 	shot("65-sleep", &u);
 	u = b, u.leaving = true;
 	shot("66-leaving", &u);
+	u.low = true, u.batt = 5;
+	shot("66-low", &u);
 	u = b, u.busy = true, u.denied = true, u.pct = 12, u.job = UI_FLASH;
 	strcpy(u.text, "Заливаю прошивку");
 	shot("67-denied", &u);

@@ -69,7 +69,7 @@ static i2c_master_dev_handle_t s_pm1;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
 static uint16_t *s_frame, *s_strip;
-static volatile bool s_battery, s_off;
+static volatile bool s_battery, s_charging, s_off, s_low;
 static volatile int s_pct = -1;
 static SemaphoreHandle_t s_dark; /* экран погашен, можно спать */
 
@@ -249,6 +249,7 @@ static void read_power(ui_t *u)
 	s_battery = !usb;
 	pm1_read(0x12, &in, 1); /* GPIO0 внизу - идёт зарядка */
 	u->charging = usb && !(in & 1);
+	s_charging = u->charging;
 
 	const int pct = percent(avg / 16);
 
@@ -368,6 +369,8 @@ static void read_state(ui_t *u)
 
 bool display_on_battery(void) { return s_battery; }
 int display_battery(void) { return s_pct; }
+bool display_charging(void) { return s_charging; }
+void display_power_off(void) { s_low = true; }
 
 void display_off(void)
 {
@@ -414,6 +417,30 @@ static void signal_net(ui_mode_t mode)
 	seen = t;
 }
 
+/* Прощаемся и выключаемся. Не возвращается. */
+static void power_off(ui_t *u)
+{
+	ESP_LOGI(TAG, "выключаюсь%s", u->low ? ": аккумулятор сел" : "");
+	u->leaving = true;
+	ui_render(u, s_frame);
+	push();
+	backlight(BL_MAX * menu_bright() / 100);
+	if (cfg()->sound) {
+		sound_off();
+	}
+	if (u->low || !cfg()->sound) {
+		vTaskDelay(pdMS_TO_TICKS(u->low ? 3000 : 1000)); /* успеть прочитать */
+	}
+	backlight(0);
+	pm1_bits(0x4A, 0x01, 0);
+	pm1_write(0x3C, 0x00); /* таймер PM1 не должен включить нас обратно */
+	vTaskDelay(pdMS_TO_TICKS(120)); /* пауза перед командой - из драйвера M5PM1 */
+	pm1_write(0x0C, 0xA1);
+	vTaskDelay(pdMS_TO_TICKS(3000));
+	ESP_LOGE(TAG, "PM1 не выключил питание"); /* дальше двойное нажатие он выполнит сам */
+	esp_restart();
+}
+
 /* Два нажатия кнопки питания: прощаемся и выключаемся, но дело не обрываем. Одно нажатие - сброс,
  * его PM1 по-прежнему делает сам: поможет, если прошивка зависла. */
 static void power_key(ui_t *u)
@@ -440,24 +467,7 @@ static void power_key(ui_t *u)
 		u->denied = true;
 		return;
 	}
-	ESP_LOGI(TAG, "выключаюсь");
-	u->leaving = true;
-	ui_render(u, s_frame);
-	push();
-	backlight(BL_MAX * menu_bright() / 100);
-	if (cfg()->sound) {
-		sound_off();
-	} else {
-		vTaskDelay(pdMS_TO_TICKS(1000)); /* успеть прочитать */
-	}
-	backlight(0);
-	pm1_bits(0x4A, 0x01, 0);
-	pm1_write(0x3C, 0x00); /* таймер PM1 не должен включить нас обратно */
-	vTaskDelay(pdMS_TO_TICKS(120)); /* пауза перед командой - из драйвера M5PM1 */
-	pm1_write(0x0C, 0xA1);
-	vTaskDelay(pdMS_TO_TICKS(3000));
-	ESP_LOGE(TAG, "PM1 не выключил питание"); /* дальше двойное нажатие он выполнит сам */
-	esp_restart();
+	power_off(u);
 }
 
 static void display_task(void *arg)
@@ -494,6 +504,10 @@ static void display_task(void *arg)
 			pm1_bits(0x4A, 0x01, 0); /* пока спим, выключает сам PM1 */
 			xSemaphoreGive(s_dark);
 			vTaskSuspend(NULL);
+		}
+		if (s_low) {
+			now.low = true;
+			power_off(&now);
 		}
 		signal_end();
 		now.tick++;

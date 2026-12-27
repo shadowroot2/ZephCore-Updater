@@ -1656,6 +1656,56 @@ static void bot_task(void *arg)
 }
 
 #if CONFIG_ZU_BOARD_STICKS3
+#define LOW_PCT 5
+#define LOW_S 30 /* столько секунд подряд: под нагрузкой напряжение проседает */
+
+/* У задачи питания стек в PSRAM, ей во flash нельзя. */
+static void low_save_task(void *arg)
+{
+	outbox_add("🪫 Аккумулятор разрядился, обновлятор выключился");
+	xTaskNotifyGive((TaskHandle_t)arg);
+	vTaskDelete(NULL);
+}
+
+/* Аккумулятор почти сел: пишем в чат и выключаемся сами, пока питание не пропало посреди записи. */
+static void low_check(void)
+{
+	static int low;
+	const int pct = display_battery();
+	char text[160];
+
+	low = display_on_battery() && pct >= 0 && pct <= LOW_PCT ? low + 1 : 0;
+	/* Непроверенное обновление после выключения загрузчик счёл бы неудачным. */
+	if (low < LOW_S || s_pending) {
+		return;
+	}
+	if (!op_try(OP_SYS, 0)) { /* заливку не обрываем, но следующий узел очереди не начинаем */
+		if (batch_running()) {
+			batch_stop();
+		}
+		return;
+	}
+	ESP_LOGW(TAG, "заряд %d %%, выключаюсь", pct);
+	snprintf(text, sizeof(text), "🪫 Низкий заряд: %d%%, выключаюсь\n\nПодключи зарядку и включи кнопкой питания", pct);
+
+	const bool sent = cfg()->tg && net_connected() && tg_online() && tg_send(text, NULL);
+
+	chat_flush(20000); /* итог заливки со страницы или экрана мог ещё не уйти */
+	if (!display_on_battery()) { /* пока писали, подключили зарядку */
+		low = 0;
+		op_end();
+		if (sent) {
+			tg_send("🔌 Зарядку подключили, остаюсь на связи", NULL);
+		}
+		return;
+	}
+	if (cfg()->tg && !sent && xTaskCreate(low_save_task, "low", 4096, xTaskGetCurrentTaskHandle(), 4, NULL) == pdPASS) {
+		ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000)); /* придёт, когда включат и будет связь */
+	}
+	display_power_off(); /* замок не отпускаем: никто ничего не начнёт */
+	vTaskSuspend(NULL);
+}
+
 /* Пишем в чат, когда пропало питание по USB и когда вернулось. Вместе с питанием часто гаснет и роутер,
  * поэтому сообщение ждёт связи. Успело вернуться - шлём одно, с временем простоя. */
 static void power_task(void *arg)
@@ -1674,6 +1724,10 @@ static void power_task(void *arg)
 		lost_at = time(NULL);
 	}
 	for (;; vTaskDelay(pdMS_TO_TICKS(1000))) {
+		low_check();
+		if (!cfg()->tg) {
+			continue;
+		}
 		same = display_on_battery() != lost ? same + 1 : 0;
 		if (same >= 10) { /* десять секунд подряд: короткие отключения не считаем */
 			same = 0;
@@ -1766,13 +1820,13 @@ void app_main(void)
 	if (cfg()->tg) {
 		chat_start();
 		xTaskCreate(bot_task, "bot", 16384, NULL, 5, NULL);
-#if CONFIG_ZU_BOARD_STICKS3
-		/* Во flash не пишет, поэтому стек может лежать в PSRAM. */
-		if (xTaskCreateWithCaps(power_task, "power", 12288, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
-			ESP_LOGE(TAG, "о питании не сообщу: нет памяти");
-		}
-#endif
 	} else {
 		xTaskCreate(watch_task, "watch", 10240, NULL, 5, NULL);
 	}
+#if CONFIG_ZU_BOARD_STICKS3
+	/* Во flash не пишет, поэтому стек может лежать в PSRAM. */
+	if (xTaskCreateWithCaps(power_task, "power", 12288, NULL, 4, NULL, MALLOC_CAP_SPIRAM) != pdPASS) {
+		ESP_LOGE(TAG, "за питанием не слежу: нет памяти");
+	}
+#endif
 }

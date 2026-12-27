@@ -12,6 +12,7 @@
 #include "cJSON.h"
 #include "cfg.h"
 #include "chat.h"
+#include "display.h"
 #include "esp_app_desc.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
@@ -506,6 +507,13 @@ static esp_err_t state_get(httpd_req_t *r)
 
 	op_get_status(&st);
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
+#if CONFIG_ZU_BOARD_STICKS3
+	if (display_battery() >= 0) { /* -1 - заряд не прочитался */
+		cJSON_AddNumberToObject(j, "batt", display_battery());
+		cJSON_AddBoolToObject(j, "usb", !display_on_battery());
+		cJSON_AddBoolToObject(j, "chg", display_charging());
+	}
+#endif
 	cJSON_AddStringToObject(j, "btn", BOARD_BTN);
 	cJSON_AddStringToObject(j, "sign", BOARD_SETUP_SIGN);
 	cJSON_AddBoolToObject(j, "busy", !peek);

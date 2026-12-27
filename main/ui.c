@@ -436,8 +436,8 @@ void ui_render(const ui_t *u, uint16_t *px)
 
 	if (u->leaving) {
 		bar(u, "ВЫКЛЮЧАЮСЬ", DARK);
-		line(1, "Включить: нажми", WHITE);
-		line(2, "кнопку питания", WHITE);
+		line(1, u->low ? "Аккумулятор сел," : "Включить: нажми", WHITE);
+		line(2, u->low ? "подключи зарядку" : "кнопку питания", WHITE);
 		return;
 	}
 	if (u->sleeping) {
