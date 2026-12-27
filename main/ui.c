@@ -434,6 +434,11 @@ void ui_render(const ui_t *u, uint16_t *px)
 	s_px = px;
 	fill(0, 0, UI_W, UI_H, BLACK);
 
+	if (u->leaving && u->reboot) {
+		bar(u, "ПЕРЕЗАГРУЗКА", DARK);
+		line(1, "Сейчас вернусь", WHITE);
+		return;
+	}
 	if (u->leaving) {
 		bar(u, "ВЫКЛЮЧАЮСЬ", DARK);
 		line(1, u->low ? "Аккумулятор сел," : "Включить: нажми", WHITE);

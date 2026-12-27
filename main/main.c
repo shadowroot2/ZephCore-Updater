@@ -1702,7 +1702,7 @@ static void low_check(void)
 	if (cfg()->tg && !sent && xTaskCreate(low_save_task, "low", 4096, xTaskGetCurrentTaskHandle(), 4, NULL) == pdPASS) {
 		ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(5000)); /* придёт, когда включат и будет связь */
 	}
-	display_power_off(); /* замок не отпускаем: никто ничего не начнёт */
+	display_bye(BYE_LOW); /* замок не отпускаем: никто ничего не начнёт */
 	vTaskSuspend(NULL);
 }
 

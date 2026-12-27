@@ -69,7 +69,8 @@ static i2c_master_dev_handle_t s_pm1;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
 static uint16_t *s_frame, *s_strip;
-static volatile bool s_battery, s_charging, s_off, s_low;
+static volatile bool s_battery, s_charging, s_off;
+static volatile bye_t s_bye;
 static volatile int s_pct = -1;
 static SemaphoreHandle_t s_dark; /* экран погашен, можно спать */
 
@@ -370,7 +371,7 @@ static void read_state(ui_t *u)
 bool display_on_battery(void) { return s_battery; }
 int display_battery(void) { return s_pct; }
 bool display_charging(void) { return s_charging; }
-void display_power_off(void) { s_low = true; }
+void display_bye(bye_t why) { s_bye = why; }
 
 void display_off(void)
 {
@@ -417,11 +418,13 @@ static void signal_net(ui_mode_t mode)
 	seen = t;
 }
 
-/* Прощаемся и выключаемся. Не возвращается. */
-static void power_off(ui_t *u)
+/* Прощаемся и выключаемся или перезагружаемся. Не возвращается. */
+static void leave(ui_t *u, bye_t why)
 {
-	ESP_LOGI(TAG, "выключаюсь%s", u->low ? ": аккумулятор сел" : "");
+	ESP_LOGI(TAG, "%s", why == BYE_REBOOT ? "перезагружаюсь" : why == BYE_LOW ? "выключаюсь: аккумулятор сел" : "выключаюсь");
 	u->leaving = true;
+	u->low = why == BYE_LOW;
+	u->reboot = why == BYE_REBOOT;
 	ui_render(u, s_frame);
 	push();
 	backlight(BL_MAX * menu_bright() / 100);
@@ -432,6 +435,9 @@ static void power_off(ui_t *u)
 		vTaskDelay(pdMS_TO_TICKS(u->low ? 3000 : 1000)); /* успеть прочитать */
 	}
 	backlight(0);
+	if (why == BYE_REBOOT) {
+		esp_restart();
+	}
 	pm1_bits(0x4A, 0x01, 0);
 	pm1_write(0x3C, 0x00); /* таймер PM1 не должен включить нас обратно */
 	vTaskDelay(pdMS_TO_TICKS(120)); /* пауза перед командой - из драйвера M5PM1 */
@@ -467,7 +473,7 @@ static void power_key(ui_t *u)
 		u->denied = true;
 		return;
 	}
-	power_off(u);
+	leave(u, BYE_OFF);
 }
 
 static void display_task(void *arg)
@@ -505,9 +511,8 @@ static void display_task(void *arg)
 			xSemaphoreGive(s_dark);
 			vTaskSuspend(NULL);
 		}
-		if (s_low) {
-			now.low = true;
-			power_off(&now);
+		if (s_bye != BYE_NONE) {
+			leave(&now, s_bye);
 		}
 		signal_end();
 		now.tick++;

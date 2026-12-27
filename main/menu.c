@@ -13,6 +13,7 @@ void menu_init(void) {}
 
 #include "batch.h"
 #include "cfg.h"
+#include "chat.h"
 #include "display.h"
 #include "jrn.h"
 #include "lib.h"
@@ -52,7 +53,7 @@ typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S
 /* Что сделать с выбранным пунктом. */
 typedef enum {
 	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_ASK, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
-	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_CHECK, C_UPD, C_HOME, C_SETUP,
+	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
 
@@ -85,6 +86,7 @@ static volatile bool s_stop;
 static bool s_on[MAX_DEV];  /* очередь: отмечен ли узел и какой файл ему */
 static int s_src[MAX_DEV];
 static bool s_sleep;        /* просят уснуть сейчас */
+static bye_t s_bye;         /* просят выключиться или перезагрузиться */
 static volatile int s_old;  /* сколько узлов отстали от релиза */
 static uint32_t s_mask;     /* чьи платы сейчас узнаём */
 
@@ -178,6 +180,8 @@ static void build_home(void)
 		add(C_SLEEP, 0, 0, "Сон: выключен");
 	}
 	add(C_OPEN, S_SYS, self_new()[0] ? UI_DOT_YELLOW : 0, "Обновлятор");
+	add(C_REBOOT, 0, 0, "Перезагрузить");
+	add(C_OFF, 0, 0, "Выключить");
 	add(C_CLOSE, 0, 0, "Закрыть");
 }
 
@@ -750,6 +754,8 @@ static void choose(void)
 		pop();
 		break;
 	case C_SLEEP_NOW: s_sleep = true; break;
+	case C_REBOOT: ask("reboot", 0, "", A_STAY, "Да, перезагрузить", "Бот и страница ненадолго пропадут"); break;
+	case C_OFF: ask("off", 0, "", A_STAY, "Да, выключить", "Включить потом: кнопкой питания"); break;
 	case C_BRIGHT:
 		push(S_BRIGHT, 0);
 		top()->sel = cfg()->bright / 10 - 1;
@@ -774,6 +780,10 @@ static void choose(void)
 		break;
 	case C_YES:
 		pop();
+		if (strcmp(s_ask.act, "off") == 0 || strcmp(s_ask.act, "reboot") == 0) {
+			s_bye = s_ask.act[0] == 'o' ? BYE_OFF : BYE_REBOOT; /* выполнит menu_task */
+			break;
+		}
 		/* Удалённого файла больше нет: возвращаемся к списку. */
 		if (strcmp(s_ask.act, "del") == 0) {
 			pop();
@@ -879,19 +889,27 @@ static void count_old(void)
 	op_unpeek();
 }
 
-/* Глубокий сон: всё выключено, синяя кнопка включает плату заново. Возвращает причину, если спать нельзя. */
-static const char *go_sleep(void)
+/* Можно ли сейчас уйти. NULL - да, и замок наш: пока уходим, никто ничего не начнёт. */
+static const char *may_leave(void)
 {
 	esp_ota_img_states_t st = ESP_OTA_IMG_VALID;
 
-	/* Непроверенное обновление после сна загрузчик счёл бы неудачным и вернул прежнюю версию. */
+	/* Непроверенное обновление после перезапуска загрузчик счёл бы неудачным и вернул прежнюю версию. */
 	esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
 	if (st == ESP_OTA_IMG_PENDING_VERIFY) {
 		return "Проверяю обновление, попробуй через минуту";
 	}
-	if (op_active() || !op_try(OP_SYS, 500)) {
-		return "Обновлятор занят, попробуй позже";
-	} /* замок не отпускаем: пока засыпаем, никто ничего не начнёт */
+	return op_active() || !op_try(OP_SYS, 500) ? "Обновлятор занят, попробуй позже" : NULL;
+}
+
+/* Глубокий сон: всё выключено, синяя кнопка включает плату заново. Возвращает причину, если спать нельзя. */
+static const char *go_sleep(void)
+{
+	const char *err = may_leave();
+
+	if (err) {
+		return err;
+	}
 	ESP_LOGI(TAG, "засыпаю");
 	if (cfg()->sound) {
 		sound_off();
@@ -977,6 +995,17 @@ static void menu_task(void *arg)
 			on_key(step, select, back);
 		}
 		count_old();
+		if (s_bye != BYE_NONE) {
+			const char *err = may_leave();
+
+			if (!err) {
+				chat_flush(5000); /* итог последнего дела мог ещё не уйти в чат */
+				display_bye(s_bye);
+				vTaskSuspend(NULL);
+			}
+			s_bye = BYE_NONE;
+			show(false, err);
+		}
 		if (s_sleep || sleepy(used)) {
 			const bool asked = s_sleep;
 
