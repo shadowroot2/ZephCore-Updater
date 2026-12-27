@@ -1144,6 +1144,15 @@ static void show_ai(int msg)
 	     row(NULL, on ? "Выключить" : "Включить", 'i', !on));
 }
 
+static void show_led(void)
+{
+	const bool on = cfg()->led;
+
+	core_touch();
+	show(0, on ? "💡 Светодиод включён\n\n" BOARD_LED_NOTE : "💡 Светодиод выключен\n\n" BOARD_LED_NOTE,
+	     row(NULL, on ? "Выключить" : "Включить", 'L', !on));
+}
+
 static void on_text(const char *t)
 {
 	char text[2560];
@@ -1158,6 +1167,8 @@ static void on_text(const char *t)
 		do_check();
 	} else if (strcmp(t, "/setup") == 0) {
 		ask_setup();
+	} else if (strcmp(t, "/led") == 0) {
+		show_led();
 	} else if (strcmp(t, "/reboot") == 0) {
 		ask_reboot();
 #if CONFIG_ZU_BOARD_STICKS3
@@ -1192,6 +1203,7 @@ static void on_text(const char *t)
 			 "💾 Прошивки в памяти: /files\n"
 			 "📒 Журнал прошивок: /log\n"
 			 "⬆️ Обновить сам обновлятор: /update\n"
+			 "💡 Светодиод: /led\n"
 			 "🔄 Перезагрузить: /reboot\n"
 #if CONFIG_ZU_BOARD_STICKS3
 			 "⏻ Выключить: /poweroff\n"
@@ -1260,6 +1272,11 @@ static void on_callback(cJSON *cb)
 			tg_send("❌ Не сохранилось", NULL);
 		}
 		show_ai(0);
+	} else if (act == 'L') {
+		if (cfg_set_led(i == 1) != ESP_OK) {
+			tg_send("❌ Не сохранилось", NULL);
+		}
+		show_led();
 	} else if (act == 'u') {
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
@@ -1391,6 +1408,7 @@ static void set_commands(void)
 		{ "files", "💾 Прошивки в памяти" },
 		{ "log", "📒 Журнал: что и когда прошито" },
 		{ "ai", "🧠 ИИ-помощник: включить или выключить" },
+		{ "led", "💡 Светодиод: включить или выключить" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
 		{ "reboot", "🔄 Перезагрузить обновлятор" },

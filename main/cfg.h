@@ -21,6 +21,7 @@ typedef struct {
 	char ai_key[200];  /* ключ Gemini API */
 	uint8_t bright;    /* яркость экрана, 10..100 % */
 	bool sound;        /* сигнал после заливки, у StickS3 */
+	bool led;          /* светодиод показывает, что делает плата */
 	uint8_t sleep_min; /* сон от батареи после стольких минут без дела, 0 - не спать */
 	bool verified; /* эти настройки уже работали */
 } cfg_t;
@@ -36,6 +37,7 @@ bool cfg_ai(void);
 esp_err_t cfg_set_ai(bool on);
 esp_err_t cfg_set_bright(uint8_t pct);
 esp_err_t cfg_set_sound(bool on);
+esp_err_t cfg_set_led(bool on);
 esp_err_t cfg_set_sleep(uint8_t min);
 /* При следующем включении сразу открыть свою сеть, не ища роутер. Запрос разовый. */
 void cfg_request_solo(void);

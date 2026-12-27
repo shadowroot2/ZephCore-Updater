@@ -249,6 +249,11 @@ static void job_task(void *arg)
 		snprintf(out, sizeof(out), err ? "❌ %s" : "🧹 Всё стёрто. Подключись к сети %s (пароль " AP_PASS_DEFAULT ") и настрой плату заново",
 			 err ? err : PORTAL_SSID);
 		op_result(!err, out);
+	} else if (strcmp(s_job.act, "led") == 0) {
+		if (cfg_set_led(s_job.i == 1) != ESP_OK) {
+			op_result(false, "❌ Не сохранилось");
+		}
+		quiet = true;
 	} else if (strcmp(s_job.act, "reboot") == 0) {
 		restart = true;
 		op_result(true, "🔄 Перезагружаюсь");
@@ -530,6 +535,7 @@ static esp_err_t state_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
 	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
 	cJSON_AddStringToObject(j, "up", up);
+	cJSON_AddBoolToObject(j, "led", cfg()->led);
 #if CONFIG_ZU_BOARD_STICKS3
 	cJSON_AddBoolToObject(j, "canOff", true);
 	if (display_battery() >= 0) { /* -1 - заряд не прочитался */
@@ -665,7 +671,7 @@ static const char *check_job(const char *act, int i, const char *text)
 		esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
 		return st == ESP_OTA_IMG_PENDING_VERIFY ? "Проверяю обновление, попробуй через минуту" : NULL;
 	}
-	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 ||
+	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 || strcmp(act, "led") == 0 ||
 	    strcmp(act, "check") == 0) {
 		return NULL;
 	}

@@ -147,7 +147,7 @@ function draw(){
   if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
   $('stop').hidden=!(S.busy&&S.batch);
   if($('upt'))$('upt').textContent=upt(); /* время идёт, а остальное ради него не перерисовываем */
-  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.resId,seen,sel,busy,sending]);
+  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.led,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
   if(!busy&&S.res&&S.resId!==seen){
@@ -208,7 +208,8 @@ function draw(){
   u.append(el('p','mut','Прошивка этой платы, версия '+S.ver+(S.upd?'\n🆕 Вышла версия '+S.upd:S.checked?', последняя':'')));
   if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
-  u.append(el('button','dim','📎 Обновить из файла',pick));
+  u.append(el('button','dim','📎 Обновить из файла',pick),
+    el('button','dim','💡 Светодиод: '+(S.led?'выключить':'включить'),()=>act('led',S.led?0:1)));
   a.append(u);
   const w=card('🔧 Настройка');
   w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),

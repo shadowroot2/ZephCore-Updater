@@ -8,6 +8,7 @@
 #include "freertos/task.h"
 
 #include "board.h"
+#include "cfg.h"
 
 #if !CONFIG_ZU_BOARD_STICKS3
 #include "led_strip.h"
@@ -95,6 +96,10 @@ static void led_task(void *arg)
 		}
 		if ((s_mode == LED_OK || s_mode == LED_ERROR) && ms > 10000) {
 			led_set(LED_IDLE);
+		}
+		/* Выключен в настройках. Настройку и ответ на кнопку показываем всё равно: иначе не понять, когда отпускать. */
+		if (!cfg()->led && s_mode != LED_SETUP) {
+			r = g = b = 0;
 		}
 		if (s_hold != HOLD_NONE) {
 			bool on = esp_timer_get_time() / 1000 % 200 < 100;

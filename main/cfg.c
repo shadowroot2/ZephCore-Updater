@@ -29,6 +29,7 @@ bool cfg_load(void)
 	s_cfg.ble_pin = BLE_PIN_DEFAULT;
 	s_cfg.bright = 70;
 	s_cfg.sound = true;
+	s_cfg.led = true;
 	s_cfg.sleep_min = 15;
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
@@ -48,10 +49,12 @@ bool cfg_load(void)
 	get_str(h, "aikey", s_cfg.ai_key, sizeof(s_cfg.ai_key));
 	nvs_get_u8(h, "ai", &ai);
 	nvs_get_u8(h, "bright", &s_cfg.bright);
-	uint8_t sound = 1;
+	uint8_t sound = 1, led = 1;
 
 	nvs_get_u8(h, "sound", &sound);
 	s_cfg.sound = sound;
+	nvs_get_u8(h, "led", &led);
+	s_cfg.led = led;
 	nvs_get_u8(h, "sleep", &s_cfg.sleep_min);
 	nvs_get_u32(h, "blepin", &s_cfg.ble_pin); /* нет ключа - остаётся прежнее значение */
 	s_cfg.ai = ai && s_cfg.ai_key[0];
@@ -155,6 +158,14 @@ esp_err_t cfg_set_sound(bool on)
 	const esp_err_t err = set_u8("sound", on);
 
 	s_cfg.sound = err == ESP_OK ? on : s_cfg.sound;
+	return err;
+}
+
+esp_err_t cfg_set_led(bool on)
+{
+	const esp_err_t err = set_u8("led", on);
+
+	s_cfg.led = err == ESP_OK ? on : s_cfg.led;
 	return err;
 }
 
