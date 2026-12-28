@@ -176,6 +176,20 @@ static bool installed(int node, int src)
 	return batch_has(node, src) && !(j && j->when && batch_src_time(src) > j->when);
 }
 
+/* Чем шили компаньона раньше: плату он назовёт только после подключения, а журнал её уже знает. */
+static const jrn_t *past(int node)
+{
+	const jrn_t *j = node_own(node) ? jrn_node(node_get(node)) : NULL;
+
+	return j && strstr(j->file, "-companion") ? j : NULL;
+}
+
+/* Свой компаньон, о плате которого не знает и журнал. Пригодится ли ему архив, неизвестно. */
+static bool unknown(int node)
+{
+	return batch_default(node) == BATCH_LEARN && node_own(node) && !past(node);
+}
+
 int intake_plan(int node)
 {
 	const int src = batch_default(node);
@@ -183,13 +197,13 @@ int intake_plan(int node)
 	if (src >= 0) {
 		return from_archive(batch_src_name(src)) && !installed(node, src) ? src : BATCH_NONE;
 	}
-	for (int i = 0; src == BATCH_LEARN && node_own(node) && i < s_in_n; i++) {
-		if (strstr(s_in[i], "-companion")) {
-			return src;
-		}
-	}
-	for (int k = 0; src == BATCH_ASK && k < lib_count(); k++) {
-		if (from_archive(lib_get(k)->name) && batch_src_ok(node, k)) {
+	const jrn_t *j = src == BATCH_LEARN ? past(node) : NULL;
+
+	for (int k = 0; k < lib_count(); k++) {
+		const char *f = lib_get(k)->name;
+
+		if (from_archive(f) && (src == BATCH_ASK ? batch_src_ok(node, k)
+						       : j && fw_same_line(j->file, f) && !installed(node, k))) {
 			return src;
 		}
 	}
@@ -213,16 +227,24 @@ static void offer(char *out, size_t len)
 {
 	char name[64], info[128];
 
-	if (!intake_plans()) {
-		return;
+	if (intake_plans()) {
+		note(out, len, "\n\n🚀 Можно сразу прошить:");
 	}
-	note(out, len, "\n\n🚀 Можно сразу прошить:");
 	for (int i = 0; i < nodes_count(); i++) {
 		const int src = intake_plan(i);
 
 		if (src != BATCH_NONE) {
 			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
-			note(out, len, "\n• %s%s", name, src == BATCH_ASK ? ": выбери файл" : src == BATCH_LEARN ? ": сначала узнаю плату" : "");
+			note(out, len, "\n• %s%s", name, src == BATCH_ASK ? ": выбери файл" : src == BATCH_LEARN ? ": сначала подключусь" : "");
+		}
+	}
+	bool first = true;
+
+	for (int i = 0; s_in_n && i < nodes_count(); i++) {
+		if (unknown(i)) {
+			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+			note(out, len, "%s%s", first ? "\n\n❓ Плату ещё не знаю, подойдёт ли архив, не скажу: " : ", ", name);
+			first = false;
 		}
 	}
 }
