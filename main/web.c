@@ -543,7 +543,9 @@ static esp_err_t state_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "ver", esp_app_get_description()->version);
 	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
 	cJSON_AddStringToObject(j, "up", up);
-	cJSON_AddBoolToObject(j, "led", cfg()->led);
+#if !CONFIG_ZU_BOARD_STICKS3
+	cJSON_AddBoolToObject(j, "led", cfg()->led); /* у StickS3 светодиода нет */
+#endif
 	cJSON_AddNumberToObject(j, "tz", cfg()->tz);
 	cfg_zone_label(-1, zone, sizeof(zone));
 	cJSON_AddStringToObject(j, "zone", zone);
@@ -699,10 +701,14 @@ static const char *check_job(const char *act, int i, const char *text)
 		esp_ota_get_state_partition(esp_ota_get_running_partition(), &st);
 		return st == ESP_OTA_IMG_PENDING_VERIFY ? "Проверяю обновление, попробуй через минуту" : NULL;
 	}
-	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 || strcmp(act, "led") == 0 ||
-	    strcmp(act, "check") == 0) {
+	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 || strcmp(act, "check") == 0) {
 		return NULL;
 	}
+#if !CONFIG_ZU_BOARD_STICKS3
+	if (strcmp(act, "led") == 0) {
+		return NULL;
+	}
+#endif
 	if (strcmp(act, "tz") == 0) {
 		return cfg_zone_find(text) >= 0 ? NULL : "Такого часового пояса нет";
 	}

@@ -477,17 +477,6 @@ static void power_key(ui_t *u)
 	leave(u, BYE_OFF);
 }
 
-/* Зелёный индикатор на корпусе: его держит PM1, бит LED_EN. */
-static void green_led(void)
-{
-	static int now = -1;
-	const int want = cfg()->led;
-
-	if (want != now && pm1_bits(0x06, want ? 0 : 0x10, want ? 0x10 : 0) == ESP_OK) {
-		now = want;
-	}
-}
-
 static void display_task(void *arg)
 {
 	static ui_t now, last;
@@ -508,7 +497,6 @@ static void display_task(void *arg)
 
 		if (first || t - power > 2 * 1000000LL) {
 			read_power(&now);
-			green_led();
 			power = t;
 		}
 		if (s_off) {

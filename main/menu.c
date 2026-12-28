@@ -53,7 +53,7 @@ typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S
 /* Что сделать с выбранным пунктом. */
 typedef enum {
 	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_ASK, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
-	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_LED, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_TZ, C_TZ_SET, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
+	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_TZ, C_TZ_SET, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
 
@@ -174,7 +174,6 @@ static void build_home(void)
 	}
 	add(C_BRIGHT, 0, 0, "Яркость: %d%%", cfg()->bright);
 	add(C_SOUND, 0, 0, "Звук: %s", cfg()->sound ? "включён" : "выключен");
-	add(C_LED, 0, 0, "Светодиод: %s", cfg()->led ? "включён" : "выключен");
 	if (cfg()->sleep_min) {
 		add(C_SLEEP, 0, 0, "Сон: через %d мин", cfg()->sleep_min);
 	} else {
@@ -756,12 +755,6 @@ static void choose(void)
 		}
 		s_dirty = true;
 		break;
-	case C_LED:
-		if (cfg_set_led(!cfg()->led) != ESP_OK) {
-			show(false, "Не сохранилось");
-		}
-		s_dirty = true;
-		break;
 	case C_SOUND:
 		if (cfg_set_sound(!cfg()->sound) != ESP_OK) {
 			show(false, "Не сохранилось");
@@ -835,7 +828,7 @@ static bool in_list(void) { return s_depth && !s_result && !s_wait && !s_dirty &
 static bool free_cmd(void)
 {
 	switch (s_cmd[s_view.sel].cmd) {
-	case C_BACK: case C_AI: case C_BRIGHT: case C_BRIGHT_SET: case C_SOUND: case C_LED: case C_SLEEP: case C_SLEEP_SET:
+	case C_BACK: case C_AI: case C_BRIGHT: case C_BRIGHT_SET: case C_SOUND: case C_SLEEP: case C_SLEEP_SET:
 	case C_SLEEP_NOW: case C_TZ: case C_TZ_SET:
 		return true;
 	case C_OPEN:
