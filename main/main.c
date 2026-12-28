@@ -1,4 +1,5 @@
 /* ZephCore Updater: принимает прошивку в Telegram и заливает её в выбранный узел. */
+#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -295,7 +296,7 @@ static void do_pick(int i)
 static void do_from_lib(int i)
 {
 	const target_t *t = node_get(i);
-	char name[64], info[128], text[256];
+	char name[64], info[128], text[256], label[128], d[24];
 	cJSON *kb = NULL;
 
 	s_sel = i;
@@ -303,7 +304,8 @@ static void do_from_lib(int i)
 	node_describe(t, name, sizeof(name), info, sizeof(info));
 	for (int k = 0; k < lib_count(); k++) {
 		if (node_fits_name(t, lib_get(k)->name)) {
-			kb = row(kb, lib_get(k)->name, 'l', k);
+			snprintf(label, sizeof(label), "%s%s", batch_src_date(k, d, false), lib_get(k)->name);
+			kb = row(kb, label, 'l', k);
 		}
 	}
 	kb = row(kb, "⬅️ Назад", 'p', i);
@@ -330,7 +332,7 @@ static void ask_file(int i)
 static void do_release(int i)
 {
 	const target_t *t = node_get(i);
-	char name[64], info[128], text[512], label[128];
+	char name[64], info[128], text[512], label[128], d[24];
 	cJSON *kb = NULL;
 	int found = 0;
 
@@ -346,7 +348,7 @@ static void do_release(int i)
 
 		if (node_fits_name(t, f)) {
 			fw_name_label(f, l, sizeof(l));
-			snprintf(label, sizeof(label), "📥 %s", l);
+			snprintf(label, sizeof(label), "📥 %s%s", batch_src_date(BATCH_REL + k, d, false), l);
 			kb = row(kb, label, 'd', k);
 			found++;
 		}
@@ -462,7 +464,7 @@ static int s_q_src[MAX_DEV];
 static void show_queue(int msg)
 {
 	EXT_RAM_BSS_ATTR static char text[4096];
-	char name[64], info[128], label[128];
+	char name[64], info[128], label[128], d[24];
 	cJSON *kb = NULL;
 	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "%s\nЗалью по одному. "
 				 "При первой ошибке остановлюсь, остальные не трону.\n",
@@ -472,13 +474,13 @@ static void show_queue(int msg)
 		const int src = s_q_src[i];
 
 		node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
-		n += snprintf(text + n, sizeof(text) - n, "\n%s %d. %s%s%s\n     %s%s%s\n",
+		n += snprintf(text + n, sizeof(text) - n, "\n%s %d. %s%s%s\n     %s%s%s%s\n",
 			      s_q_on[i] ? "☑️" : "▫️", i + 1, name, info[0] ? " · " : "", info,
 			      src == BATCH_NONE ? "🤷 подходящей прошивки нет"
 			      : src == BATCH_LEARN ? "📱 компаньон, плату узнаю после отметки"
 			      : src == BATCH_ASK ? "❓ подходит несколько прошивок, выбери"
 			      : src >= BATCH_REL ? "📥 " : "💾 ",
-			      src < 0 ? "" : batch_src_name(src),
+			      batch_src_date(src, d, false), src < 0 ? "" : batch_src_name(src),
 			      src >= 0 && batch_has(i, src) ? " (уже стоит)" : "");
 		if (src >= 0 || src == BATCH_LEARN) {
 			snprintf(label, sizeof(label), "%s %d. %s", s_q_on[i] ? "☑️" : "▫️", i + 1, name);
@@ -553,20 +555,20 @@ static void learn_queue(void)
 /* Файлы на выбор для узла очереди. */
 static void show_queue_files(int i)
 {
-	char name[64], info[128], text[384], label[128], l[96];
+	char name[64], info[128], text[384], label[128], l[96], d[24];
 	cJSON *kb = NULL;
 
 	node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
 	for (int k = 0; k < lib_count(); k++) {
 		if (batch_src_ok(i, k)) {
-			snprintf(label, sizeof(label), "💾 %s", lib_get(k)->name);
+			snprintf(label, sizeof(label), "💾 %s%s", batch_src_date(k, d, false), lib_get(k)->name);
 			kb = row(kb, label, 'J', i * 1000 + k);
 		}
 	}
 	for (int k = 0; k < release_count(); k++) {
 		if (batch_src_ok(i, BATCH_REL + k)) {
 			fw_name_label(release_file(k)->name, l, sizeof(l));
-			snprintf(label, sizeof(label), "📥 %s", l);
+			snprintf(label, sizeof(label), "📥 %s%s", batch_src_date(BATCH_REL + k, d, false), l);
 			kb = row(kb, label, 'J', i * 1000 + BATCH_REL + k);
 		}
 	}
@@ -776,7 +778,7 @@ static void do_release_file(int i)
 static void do_files(void)
 {
 	EXT_RAM_BSS_ATTR static char text[3600];
-	char sum[96];
+	char sum[96], d[24];
 	cJSON *kb = NULL;
 
 	if (!lib_ok()) {
@@ -794,8 +796,8 @@ static void do_files(void)
 			n += snprintf(text + n, sizeof(text) - n, "…и ещё %d\n", lib_count() - i);
 			break;
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "",
-			      f->rel ? "📥 " : "", f->name, (unsigned)(f->size / 1024));
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "",
+			      f->rel ? "📥 " : "", batch_src_date(i, d, false), f->name, (unsigned)(f->size / 1024));
 	}
 	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память».\n"
 		 "⭐ этот файл зальёт кнопка " BOARD_BTN " на плате, один на каждую модель.\n"
@@ -833,7 +835,7 @@ static void do_release_lib(void)
 {
 	int msg = begin("🔍 Смотрю последний релиз…");
 	const char *err = release_fetch();
-	char text[256], label[128], l[96];
+	char text[256], label[128], l[96], d[24];
 	cJSON *kb = NULL;
 
 	core_touch();
@@ -841,7 +843,8 @@ static void do_release_lib(void)
 		const rel_file_t *f = release_file(k);
 
 		fw_name_label(f->name, l, sizeof(l));
-		snprintf(label, sizeof(label), "%s %s", lib_has(f->name, f->size) ? "✅" : "💾", l);
+		snprintf(label, sizeof(label), "%s %s%s", lib_has(f->name, f->size) ? "✅" : "💾",
+			 batch_src_date(BATCH_REL + k, d, false), l);
 		kb = row(kb, label, 'S', k);
 	}
 	kb = row(kb, "💾 К списку", 'F', 0);
@@ -875,9 +878,9 @@ static void do_delete_list(void)
 
 	core_touch();
 	for (int i = 0; i < lib_count(); i++) {
-		char label[112];
+		char label[128], d[24];
 
-		snprintf(label, sizeof(label), "🗑 %s", lib_get(i)->name);
+		snprintf(label, sizeof(label), "🗑 %s%s", batch_src_date(i, d, false), lib_get(i)->name);
 		kb = row(kb, label, 'X', i);
 	}
 	tg_send("Какую прошивку удалить из памяти?", row(kb, "Отмена", 'n', 0));
@@ -889,9 +892,10 @@ static void do_star_list(void)
 
 	core_touch();
 	for (int i = 0; i < lib_count(); i++) {
-		char label[112];
+		char label[128], d[24];
 
-		snprintf(label, sizeof(label), "%s %s", lib_get(i)->star ? "⭐" : "☆", lib_get(i)->name);
+		snprintf(label, sizeof(label), "%s %s%s", lib_get(i)->star ? "⭐" : "☆", batch_src_date(i, d, false),
+			 lib_get(i)->name);
 		kb = row(kb, label, 'z', i);
 	}
 	tg_send("Какой файл заливать по кнопке " BOARD_BTN "?\nОтмеченный ⭐ - один на каждую модель платы.",
@@ -1153,6 +1157,64 @@ static void show_led(void)
 	     row(NULL, on ? "Выключить" : "Включить", 'L', !on));
 }
 
+static void show_tz(int msg)
+{
+	const time_t now = time(NULL), local = now + cfg()->tz * 60;
+	char zone[40], text[256], at[32] = "ещё не знаю";
+	struct tm d;
+
+	if (now > 1700000000 && gmtime_r(&local, &d)) {
+		strftime(at, sizeof(at), "%d.%m.%y %H:%M", &d);
+	}
+	cfg_zone_label(-1, zone, sizeof(zone));
+	snprintf(text, sizeof(text), "🕐 Часовой пояс: %s\nСейчас: %s\n\nВыбери из списка или напиши числом: /tz +5:30", zone, at);
+	core_touch();
+	cJSON *kb = cJSON_CreateArray(), *line = NULL;
+
+	for (int i = 0; i < cfg_zone_count(); i++) { /* по два в ряд, иначе список слишком длинный */
+		cfg_zone_label(i, zone, sizeof(zone));
+		if (i % 2 == 0) {
+			row(kb, zone, 'U', i);
+			line = cJSON_GetArrayItem(kb, i / 2);
+		} else {
+			cJSON *one = row(NULL, zone, 'U', i), *r = cJSON_DetachItemFromArray(one, 0);
+
+			cJSON_AddItemToArray(line, cJSON_DetachItemFromArray(r, 0));
+			cJSON_Delete(r);
+			cJSON_Delete(one);
+		}
+	}
+	show(msg, text, kb);
+}
+
+/* "+5", "-3:30", "Asia/Omsk" */
+static void set_tz(const char *t)
+{
+	int h = 0, m = 0, end = 0;
+
+	t += strspn(t, " ");
+	if (!t[0]) {
+		show_tz(0);
+		return;
+	}
+	if (cfg_zone_find(t) >= 0) {
+		cfg_set_zone(cfg_zone_find(t));
+		show_tz(0);
+		return;
+	}
+	const bool neg = t[0] == '-';
+
+	t += t[0] == '-' || t[0] == '+';
+	bool ok = isdigit((unsigned char)t[0]) && sscanf(t, "%2d%n:%2d%n", &h, &end, &m, &end) >= 1 &&
+		  t[end + strspn(t + end, " ")] == 0 && m >= 0 && m < 60;
+
+	if (!ok || cfg_set_tz((neg ? -1 : 1) * (h * 60 + m)) != ESP_OK) {
+		tg_send("❌ Не понял пояс. Напиши от -12 до +14, например /tz +5, или выбери из списка: /tz", NULL);
+		return;
+	}
+	show_tz(0);
+}
+
 static void on_text(const char *t)
 {
 	char text[2560];
@@ -1169,6 +1231,8 @@ static void on_text(const char *t)
 		ask_setup();
 	} else if (strcmp(t, "/led") == 0) {
 		show_led();
+	} else if (strcmp(t, "/tz") == 0 || strncmp(t, "/tz ", 4) == 0) {
+		set_tz(t + 3);
 	} else if (strcmp(t, "/reboot") == 0) {
 		ask_reboot();
 #if CONFIG_ZU_BOARD_STICKS3
@@ -1204,6 +1268,7 @@ static void on_text(const char *t)
 			 "📒 Журнал прошивок: /log\n"
 			 "⬆️ Обновить сам обновлятор: /update\n"
 			 "💡 Светодиод: /led\n"
+			 "🕐 Часовой пояс: /tz\n"
 			 "🔄 Перезагрузить: /reboot\n"
 #if CONFIG_ZU_BOARD_STICKS3
 			 "⏻ Выключить: /poweroff\n"
@@ -1277,6 +1342,11 @@ static void on_callback(cJSON *cb)
 			tg_send("❌ Не сохранилось", NULL);
 		}
 		show_led();
+	} else if (act == 'U') {
+		if (cfg_set_zone(i) != ESP_OK) {
+			tg_send("❌ Не сохранилось", NULL);
+		}
+		show_tz(s_cb_msg);
 	} else if (act == 'u') {
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
@@ -1409,6 +1479,7 @@ static void set_commands(void)
 		{ "log", "📒 Журнал: что и когда прошито" },
 		{ "ai", "🧠 ИИ-помощник: включить или выключить" },
 		{ "led", "💡 Светодиод: включить или выключить" },
+		{ "tz", "🕐 Часовой пояс" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
 		{ "reboot", "🔄 Перезагрузить обновлятор" },

@@ -17,6 +17,8 @@ static lib_file_t lib[8];
 static rel_file_t rel[8];
 static int ndev = 3, nlib, nrel, flashed, fail_at = -1, stop_at = -1, loads, fetched;
 static bool local, alias;
+static int tz;
+int cfg_tz(void) { return tz; }
 static fw_info_t cur;
 static uint32_t cur_size;
 static char last_res[2000];
@@ -180,6 +182,17 @@ int main(void)
 	assert(batch_default(0) == 2);
 	lib[2].time = lib[0].time = 0; nrel = 0; lib[1].time = 0;
 	assert(batch_default(0) == BATCH_ASK); /* сравнить не по чему */
+	{
+		char d[24];
+
+		assert(!strcmp(batch_src_date(0, d, false), "") && !strcmp(batch_src_date(BATCH_ASK, d, true), ""));
+		lib[0].time = 1798434000; /* 2026-12-28 05:00 UTC */
+		assert(!strcmp(batch_src_date(0, d, false), "28.12.26 05:00 · "));
+		tz = -330;
+		assert(!strcmp(batch_src_date(0, d, true), " · 27.12.26 23:30"));
+		tz = 0;
+		lib[0].time = 0;
+	}
 	unlink(JRN_PATH); jrn_load(); /* узел незнаком: ⭐ на прежней, предложим свежую */
 	lib[1].star = true; lib[1].time = 100; lib[2].time = 220;
 	assert(batch_default(0) == 2);

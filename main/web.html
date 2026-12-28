@@ -37,7 +37,7 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
+let zoneList=null,S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
@@ -70,7 +70,7 @@ function library(a){
   c.append(el('p','mut',S.libSum));
   if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка '+S.btn+' на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
   S.lib.forEach((f,i)=>{
-    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
+    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',when(f.at)+' · '+mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
     const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
     const z=el('button','dim',f.star?'⭐':'☆',()=>act('star',i));z.setAttribute('aria-label','Для автопрошивки: '+f.file);z.setAttribute('aria-pressed',f.star);
     d.append(n,z,b);c.append(d)});
@@ -79,13 +79,22 @@ function library(a){
     c.append(el('button','','📥 Выбрать из релиза',()=>{relOpen=!relOpen||!S.rel;if(relOpen&&!S.rel)act('release');else draw()}));
     if(relOpen&&S.rel){
       c.append(el('h3','',S.rel));
-      S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label,()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
+      S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label+at(f),()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
   c.append(el('button','','📎 Загрузить свой файл',()=>pick(true)));a.append(c)}
-function when(t){return t?new Date(t*1000).toLocaleString('ru',{day:'numeric',month:'short',hour:'2-digit',minute:'2-digit'}):'без даты'}
+function when(t){return t?new Date((t+S.tz*60)*1000).toLocaleString('ru',{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',',''):'без даты'}
+async function loadZones(){
+  zoneList=[];try{const d=await(await fetch('/api/zones')).json();if(Array.isArray(d))zoneList=d}catch(e){}
+  if(zoneList.length)draw();else zoneList=null}
+function zones(){
+  const p=el('p','mut','🕐 Часовой пояс'),s=el('select');s.setAttribute('aria-label','Часовой пояс');
+  if(!zoneList)loadZones();
+  const l=zoneList||[];if(!l.includes(S.zone))s.append(new Option(S.zone,S.zone));
+  l.forEach(z=>s.append(new Option(z,z)));s.value=S.zone;s.onchange=()=>act('tz',0,s.value.split(' ')[0]);p.append(s);return p}
+function at(f){return f.at?' · '+when(f.at):''}
 /* Файлы для узла: из памяти и те из релиза, которых в памяти нет. Номера меняются, поэтому помним имя. */
 function choices(x){
-  const c=x.lib.map(k=>({src:k,file:S.lib[k].file,label:'💾 '+S.lib[k].file}));
-  if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label})});
+  const c=x.lib.map(k=>({src:k,file:S.lib[k].file,label:'💾 '+S.lib[k].file+at(S.lib[k])}));
+  if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label+at(S.relAll[f.k])})});
   return c}
 function queue(a,n){
   const c=card(all?'🚀 Прошить все узлы':'📋 Прошить несколько узлов'),go=el('button','go');
@@ -147,7 +156,7 @@ function draw(){
   if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
   $('stop').hidden=!(S.busy&&S.batch);
   if($('upt'))$('upt').textContent=upt(); /* время идёт, а остальное ради него не перерисовываем */
-  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.led,S.resId,seen,sel,busy,sending]);
+  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.led,S.zone,zoneList&&zoneList.length,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
   if(!busy&&S.res&&S.resId!==seen){
@@ -192,11 +201,11 @@ function draw(){
       if(S.libOk&&!S.saved)c.append(el('button','dim','💾 Сохранить файл в память',()=>act('save')))}
     if(x.lib.length){
       c.append(el('h3','','💾 Из памяти'));
-      x.lib.forEach(k=>c.append(el('button','dim',S.lib[k].file,()=>act('load',k))))}
+      x.lib.forEach(k=>c.append(el('button','dim',S.lib[k].file+at(S.lib[k]),()=>act('load',k))))}
     if(S.local)c.append(el('p','mut','Интернета нет: релиз недоступен. Возьми прошивку из памяти или выбери файл с телефона.'));
     else if(S.rel){
       c.append(el('h3','','📥 '+S.rel));
-      x.rel.forEach(f=>{const b=el('button','dim',f.label,()=>act('get',f.k));b.title=f.file;c.append(b)});
+      x.rel.forEach(f=>{const b=el('button','dim',f.label+at(S.relAll[f.k]),()=>act('get',f.k));b.title=f.file;c.append(b)});
       if(!x.rel.length)c.append(el('p','mut','Для этого узла в релизе ничего нет.'))
     }else c.append(el('button','','📥 Из последнего релиза',()=>act('release')));
     c.append(el('button','','📎 Выбрать файл',pick));
@@ -209,7 +218,7 @@ function draw(){
   if(S.upd&&!S.local)u.append(el('button','go','⬆️ Обновить до '+S.upd,()=>{if(confirm('Скачать и поставить версию '+S.upd+'? Обновлятор перезагрузится, входить придётся заново.'))act('upd')}));
   if(!S.local)u.append(el('button','dim','🔄 Проверить обновления',()=>act('check')));
   u.append(el('button','dim','📎 Обновить из файла',pick),
-    el('button','dim','💡 Светодиод: '+(S.led?'выключить':'включить'),()=>act('led',S.led?0:1)));
+    el('button','dim','💡 Светодиод: '+(S.led?'выключить':'включить'),()=>act('led',S.led?0:1)),zones());
   a.append(u);
   const w=card('🔧 Настройка');
   w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),

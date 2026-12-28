@@ -12,10 +12,10 @@ h1{font-size:1.5rem;margin:0 0 4px}h2{font-size:1.05rem;margin:0 0 12px}
 p{margin:0 0 16px;color:var(--mut)}small{display:block;color:var(--mut);margin-top:6px}
 section{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin-bottom:14px}
 label{display:block;font-weight:600;margin:14px 0 6px}
-input{width:100%;padding:12px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+input,select{width:100%;padding:12px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 button{width:100%;padding:13px;font:inherit;font-weight:600;border-radius:8px;border:1px solid var(--acc);background:none;color:var(--acc)}
 button.go{background:var(--acc);color:var(--card)}button:disabled{opacity:.55}
-input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
+input:focus-visible,select:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 a{color:var(--acc);font-weight:600}
 #nets{margin-top:10px;max-height:260px;overflow:auto}
 #nets button{display:flex;justify-content:space-between;gap:12px;text-align:left;border:0;border-bottom:1px solid var(--line);border-radius:0;color:var(--fg);font-weight:400}
@@ -53,6 +53,9 @@ a{color:var(--acc);font-weight:600}
 <small>От 8 латинских букв, цифр и знаков. Не ставь пароль, который используешь в другом месте: страница без шифрования.</small>
 <small>Дома: <a href="http://zephcore-updater.local/" target="_blank">http://zephcore-updater.local</a></small>
 <small>Без роутера: сеть ZephCore Updater, адрес http://192.168.4.1. Появится, если роутера нет минуту.</small></section>
+<section><h2>🕐 Время</h2>
+<label for="zone">Часовой пояс</label><select id="zone"></select>
+<small>Для дат файлов в боте, на странице и на экране.</small></section>
 <section><h2>📱 Компаньоны</h2>
 <label for="blepin">PIN для подключения по Bluetooth</label><input id="blepin" autocomplete="off" inputmode="numeric" pattern="[1-9][0-9]{5}" maxlength="6" placeholder="123456">
 <small>Тот же, что вводишь в телефоне при подключении к узлу. Один на все узлы, сначала это 123456. Пусто: оставить как есть.</small></section>
@@ -78,6 +81,9 @@ $('tg').onchange=$('web').onchange=$('ai').onchange=svc;
 $('eye2').onchange=function(){$('webpass').type=this.checked?'text':'password'};
 fetch('/info').then(function(r){return r.json()}).then(function(d){
   $('btn').textContent=d.btn;
+  if(d.zones.indexOf(d.zone)<0)$('zone').append(new Option(d.zone,''));
+  d.zones.forEach(function(z){$('zone').append(new Option(z,z.split(' ')[0]))});
+  $('zone').value=d.zones.indexOf(d.zone)<0?'':d.zone.split(' ')[0];
   saved=d.ssid;$('ssid').value=d.ssid;$('admin').value=d.admin;
   if(d.ssid)$('pass').placeholder='не менять';
   if(d.token)$('token').placeholder='не менять';
@@ -106,7 +112,7 @@ $('scan').onclick=function(){
   .then(function(){b.disabled=false;b.textContent='🔍 Найти сети'})};
 function send(solo){
   var g=$(solo?'solo':'go'),label=g.textContent;$('go').disabled=$('solo').disabled=true;g.textContent='Сохраняю…';msg('');$('smsg').textContent='';
-  fetch('/save',{method:'POST',body:JSON.stringify({solo:solo,ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value,blepin:$('blepin').value.trim()})})
+  fetch('/save',{method:'POST',body:JSON.stringify({solo:solo,ssid:$('ssid').value,pass:$('pass').value,open:open,token:$('token').value.trim(),admin:$('admin').value.trim(),ai:$('ai').checked,aikey:$('aikey').value.trim(),tg:$('tg').checked,web:$('web').checked,webpass:$('webpass').value,appass:$('appass').value,blepin:$('blepin').value.trim(),zone:$('zone').value})})
   .then(function(r){return r.json()}).then(function(d){
     if(d.err)throw d.err;
     if(solo){document.querySelector('main').innerHTML='<h1>🏕 Работаю без роутера</h1><p>Подожди полминуты и подключись к сети <b>ZephCore Updater</b>. Её пароль тот, что в настройке, сначала это zephcore.</p><p>Потом открой <a href="http://192.168.4.1/">http://192.168.4.1</a> и войди с паролем веб-страницы.</p><p>Телефон может предупредить, что в этой сети нет интернета. Останься в ней.</p>';return}

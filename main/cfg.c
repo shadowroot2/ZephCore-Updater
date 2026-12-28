@@ -1,6 +1,8 @@
 #include "cfg.h"
 
+#include <stdio.h>
 #include <string.h>
+#include <strings.h>
 
 #include "nvs.h"
 #include "nvs_flash.h"
@@ -31,6 +33,7 @@ bool cfg_load(void)
 	s_cfg.sound = true;
 	s_cfg.led = true;
 	s_cfg.sleep_min = 15;
+	cfg_put_zone(&s_cfg, cfg_zone_find(TZ_DEFAULT));
 	if (nvs_open(NS, NVS_READONLY, &h) != ESP_OK) {
 		return false;
 	}
@@ -56,6 +59,9 @@ bool cfg_load(void)
 	nvs_get_u8(h, "led", &led);
 	s_cfg.led = led;
 	nvs_get_u8(h, "sleep", &s_cfg.sleep_min);
+	if (nvs_get_i16(h, "tz", &s_cfg.tz) == ESP_OK) {
+		get_str(h, "zone", s_cfg.zone, sizeof(s_cfg.zone));
+	}
 	nvs_get_u32(h, "blepin", &s_cfg.ble_pin); /* нет ключа - остаётся прежнее значение */
 	s_cfg.ai = ai && s_cfg.ai_key[0];
 	nvs_get_i64(h, "admin", &s_cfg.admin);
@@ -86,6 +92,8 @@ esp_err_t cfg_save(const cfg_t *c)
 	    (err = nvs_set_str(h, "aikey", c->ai_key)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "ai", c->ai)) == ESP_OK &&
 	    (err = nvs_set_u32(h, "blepin", c->ble_pin)) == ESP_OK &&
+	    (err = nvs_set_i16(h, "tz", c->tz)) == ESP_OK &&
+	    (err = nvs_set_str(h, "zone", c->zone)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "svc", c->tg | c->web << 1)) == ESP_OK &&
 	    (err = nvs_set_u8(h, "verified", c->verified)) == ESP_OK) {
 		nvs_erase_key(h, "portal");
@@ -175,6 +183,136 @@ esp_err_t cfg_set_sleep(uint8_t min)
 
 	s_cfg.sleep_min = err == ESP_OK ? min : s_cfg.sleep_min;
 	return err;
+}
+
+static const struct { const char *name; int16_t min; } ZONES[] = {
+	{ "Pacific/Honolulu", -600 },
+	{ "America/Anchorage", -540 },
+	{ "America/Los_Angeles", -480 },
+	{ "America/Denver", -420 },
+	{ "America/Chicago", -360 },
+	{ "America/New_York", -300 },
+	{ "America/Sao_Paulo", -180 },
+	{ "Atlantic/Azores", -60 },
+	{ "UTC", 0 },
+	{ "Europe/London", 0 },
+	{ "Europe/Berlin", 60 },
+	{ "Europe/Warsaw", 60 },
+	{ "Europe/Belgrade", 60 },
+	{ "Europe/Kaliningrad", 120 },
+	{ "Europe/Kyiv", 120 },
+	{ "Europe/Chisinau", 120 },
+	{ "Europe/Riga", 120 },
+	{ "Europe/Helsinki", 120 },
+	{ "Asia/Jerusalem", 120 },
+	{ "Europe/Moscow", 180 },
+	{ "Europe/Minsk", 180 },
+	{ "Europe/Istanbul", 180 },
+	{ "Asia/Tehran", 210 },
+	{ "Europe/Samara", 240 },
+	{ "Asia/Tbilisi", 240 },
+	{ "Asia/Yerevan", 240 },
+	{ "Asia/Baku", 240 },
+	{ "Asia/Dubai", 240 },
+	{ "Asia/Kabul", 270 },
+	{ "Asia/Almaty", 300 },
+	{ "Asia/Astana", 300 },
+	{ "Asia/Tashkent", 300 },
+	{ "Asia/Yekaterinburg", 300 },
+	{ "Asia/Ashgabat", 300 },
+	{ "Asia/Dushanbe", 300 },
+	{ "Asia/Kolkata", 330 },
+	{ "Asia/Kathmandu", 345 },
+	{ "Asia/Bishkek", 360 },
+	{ "Asia/Omsk", 360 },
+	{ "Asia/Novosibirsk", 420 },
+	{ "Asia/Krasnoyarsk", 420 },
+	{ "Asia/Bangkok", 420 },
+	{ "Asia/Irkutsk", 480 },
+	{ "Asia/Shanghai", 480 },
+	{ "Asia/Yakutsk", 540 },
+	{ "Asia/Tokyo", 540 },
+	{ "Australia/Adelaide", 570 },
+	{ "Asia/Vladivostok", 600 },
+	{ "Australia/Sydney", 600 },
+	{ "Asia/Magadan", 660 },
+	{ "Asia/Kamchatka", 720 },
+	{ "Pacific/Auckland", 720 },
+};
+
+int cfg_zone_count(void) { return sizeof(ZONES) / sizeof(ZONES[0]); }
+const char *cfg_zone_name(int i) { return ZONES[i].name; }
+
+int cfg_zone_find(const char *name)
+{
+	for (int i = 0; i < cfg_zone_count(); i++) {
+		if (strcasecmp(ZONES[i].name, name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
+void cfg_zone_label(int i, char *out, uint32_t len)
+{
+	const int min = i < 0 ? s_cfg.tz : ZONES[i].min, a = min < 0 ? -min : min;
+	const char *name = i >= 0 ? ZONES[i].name : s_cfg.zone[0] ? s_cfg.zone : "GMT";
+	char m[8] = "";
+
+	if (a % 60) {
+		snprintf(m, sizeof(m), ":%02u", (unsigned)(a % 60) % 60);
+	}
+	snprintf(out, len, "%s %c%d%s", name, min < 0 ? '-' : '+', a / 60, m);
+}
+
+int cfg_tz(void) { return s_cfg.tz; }
+
+void cfg_put_zone(cfg_t *c, int i)
+{
+	c->tz = ZONES[i].min;
+	snprintf(c->zone, sizeof(c->zone), "%s", ZONES[i].name);
+}
+
+static esp_err_t save_zone(const cfg_t *c)
+{
+	nvs_handle_t h;
+	esp_err_t err = nvs_open(NS, NVS_READWRITE, &h);
+
+	if (err != ESP_OK) {
+		return err;
+	}
+	if ((err = nvs_set_i16(h, "tz", c->tz)) == ESP_OK && (err = nvs_set_str(h, "zone", c->zone)) == ESP_OK) {
+		err = nvs_commit(h);
+	}
+	nvs_close(h);
+	if (err == ESP_OK) {
+		s_cfg.tz = c->tz;
+		strcpy(s_cfg.zone, c->zone);
+	}
+	return err;
+}
+
+esp_err_t cfg_set_zone(int i)
+{
+	cfg_t c = s_cfg;
+
+	if (i < 0 || i >= cfg_zone_count()) {
+		return ESP_ERR_INVALID_ARG;
+	}
+	cfg_put_zone(&c, i);
+	return save_zone(&c);
+}
+
+esp_err_t cfg_set_tz(int min)
+{
+	cfg_t c = s_cfg;
+
+	if (min < TZ_MIN || min > TZ_MAX) {
+		return ESP_ERR_INVALID_ARG;
+	}
+	c.tz = min;
+	c.zone[0] = 0;
+	return save_zone(&c);
 }
 
 esp_err_t cfg_erase(void)

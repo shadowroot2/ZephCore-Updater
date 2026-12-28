@@ -5,6 +5,9 @@
 #include "esp_err.h"
 
 #define AP_PASS_DEFAULT "zephcore"
+#define TZ_DEFAULT "Asia/Almaty"
+#define TZ_MIN     (-12 * 60)
+#define TZ_MAX     (14 * 60)
 #define BLE_PIN_DEFAULT 123456 /* такой же, как в прошивке ZephCore */
 
 typedef struct {
@@ -23,6 +26,8 @@ typedef struct {
 	bool sound;        /* сигнал после заливки, у StickS3 */
 	bool led;          /* светодиод показывает, что делает плата */
 	uint8_t sleep_min; /* сон от батареи после стольких минут без дела, 0 - не спать */
+	int16_t tz;        /* часовой пояс, минут от UTC */
+	char zone[24];     /* его имя из списка: Asia/Almaty; пусто - задан числом */
 	bool verified; /* эти настройки уже работали */
 } cfg_t;
 
@@ -39,6 +44,16 @@ esp_err_t cfg_set_bright(uint8_t pct);
 esp_err_t cfg_set_sound(bool on);
 esp_err_t cfg_set_led(bool on);
 esp_err_t cfg_set_sleep(uint8_t min);
+int cfg_tz(void); /* часовой пояс, минут от UTC */
+/* Пояса на выбор, по возрастанию. Летнее время не учитываем. */
+int cfg_zone_count(void);
+const char *cfg_zone_name(int i);
+int cfg_zone_find(const char *name); /* -1 - такого нет; регистр не важен */
+/* "Asia/Almaty +5"; -1 - пояс, который стоит сейчас, может быть и "GMT +5:15" */
+void cfg_zone_label(int i, char *out, uint32_t len);
+void cfg_put_zone(cfg_t *c, int i); /* только в c, без записи */
+esp_err_t cfg_set_zone(int i);
+esp_err_t cfg_set_tz(int min); /* пояс числом */
 /* При следующем включении сразу открыть свою сеть, не ища роутер. Запрос разовый. */
 void cfg_request_solo(void);
 bool cfg_take_solo(void);

@@ -4,7 +4,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
+#include "cfg.h"
 #include "fw_store.h"
 #include "jrn.h"
 #include "lib.h"
@@ -56,7 +58,7 @@ bool batch_has(int node, int src)
 }
 
 /* Когда появился файл. Копия из релиза в памяти не свежее самого релиза. */
-static uint32_t src_time(int src)
+uint32_t batch_src_time(int src)
 {
 	if (src >= BATCH_REL) {
 		return release_file(src - BATCH_REL)->time;
@@ -73,6 +75,18 @@ static uint32_t src_time(int src)
 	return f->time;
 }
 
+const char *batch_src_date(int src, char out[24], bool after)
+{
+	const time_t t = valid(src) ? batch_src_time(src) : 0, local = t + cfg_tz() * 60;
+	struct tm d;
+
+	out[0] = 0;
+	if (t && gmtime_r(&local, &d)) {
+		strftime(out, 24, after ? " · %d.%m.%y %H:%M" : "%d.%m.%y %H:%M · ", &d);
+	}
+	return out;
+}
+
 /* Всего файлов в памяти и в релизе, n-й из них. */
 static int src_total(void) { return lib_count() + release_count(); }
 static int src_at(int n) { return n < lib_count() ? n : BATCH_REL + n - lib_count(); }
@@ -80,15 +94,15 @@ static int src_at(int n) { return n < lib_count() ? n : BATCH_REL + n - lib_coun
 /* Самая свежая доступная сборка той же прошивки. Время равно - остаётся src. */
 static int freshest(int node, int src)
 {
-	uint32_t t = src_time(src);
+	uint32_t t = batch_src_time(src);
 
 	for (int n = 0; n < src_total(); n++) {
 		const int k = src_at(n);
 
-		if (k != src && fw_same_line(batch_src_name(k), batch_src_name(src)) && src_time(k) > t &&
+		if (k != src && fw_same_line(batch_src_name(k), batch_src_name(src)) && batch_src_time(k) > t &&
 		    batch_src_ok(node, k)) {
 			src = k;
-			t = src_time(k);
+			t = batch_src_time(k);
 		}
 	}
 	return src;

@@ -116,6 +116,15 @@ static esp_err_t info_get(httpd_req_t *r)
 	cJSON_AddBoolToObject(j, "aikey", cfg()->ai_key[0] != 0);
 	cJSON_AddBoolToObject(j, "apdef", strcmp(cfg()->ap_pass, AP_PASS_DEFAULT) == 0);
 	cJSON_AddBoolToObject(j, "pindef", cfg()->ble_pin == BLE_PIN_DEFAULT);
+	char z[40];
+	cJSON *zones = cJSON_AddArrayToObject(j, "zones");
+
+	cfg_zone_label(-1, z, sizeof(z));
+	cJSON_AddStringToObject(j, "zone", z);
+	for (int i = 0; i < cfg_zone_count(); i++) {
+		cfg_zone_label(i, z, sizeof(z));
+		cJSON_AddItemToArray(zones, cJSON_CreateString(z));
+	}
 	cJSON_AddStringToObject(j, "err", s_err);
 	return send_json(r, j);
 }
@@ -179,10 +188,15 @@ static bool ascii(const char *s)
 	return true;
 }
 
-/* Пароль своих сетей и PIN компаньонов. Пустое поле - оставить прежнее. */
+/* Пароль своих сетей, PIN компаньонов и часовой пояс. Пустое поле - оставить прежнее. */
 static const char *apply_own(cfg_t *c, cJSON *j)
 {
 	const char *ap = field(j, "appass"), *pin = field(j, "blepin");
+	const int zone = cfg_zone_find(field(j, "zone"));
+
+	if (zone >= 0) {
+		cfg_put_zone(c, zone);
+	}
 
 	if (ap[0]) {
 		if (strlen(ap) < 8 || strlen(ap) > 63 || !ascii(ap)) {

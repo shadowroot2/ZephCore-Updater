@@ -254,6 +254,11 @@ static void job_task(void *arg)
 			op_result(false, "❌ Не сохранилось");
 		}
 		quiet = true;
+	} else if (strcmp(s_job.act, "tz") == 0) {
+		if (cfg_set_zone(cfg_zone_find(s_job.text)) != ESP_OK) {
+			op_result(false, "❌ Не сохранилось");
+		}
+		quiet = true;
 	} else if (strcmp(s_job.act, "reboot") == 0) {
 		restart = true;
 		op_result(true, "🔄 Перезагружаюсь");
@@ -503,6 +508,7 @@ static void lib_json(cJSON *j)
 		utf8_clean(s);
 		cJSON_AddStringToObject(f, "file", s);
 		cJSON_AddNumberToObject(f, "size", lib_get(k)->size);
+		cJSON_AddNumberToObject(f, "at", batch_src_time(k));
 		cJSON_AddBoolToObject(f, "star", lib_get(k)->star);
 		cJSON_AddBoolToObject(f, "fromRel", lib_get(k)->rel);
 		cJSON_AddItemToArray(lib, f);
@@ -514,6 +520,7 @@ static void lib_json(cJSON *j)
 		fw_name_label(r->name, s, sizeof(s));
 		cJSON_AddStringToObject(f, "label", s);
 		cJSON_AddStringToObject(f, "file", r->name);
+		cJSON_AddNumberToObject(f, "at", r->time);
 		cJSON_AddBoolToObject(f, "have", lib_has(r->name, r->size));
 		cJSON_AddItemToArray(all, f);
 	}
@@ -523,6 +530,7 @@ static esp_err_t state_get(httpd_req_t *r)
 {
 	EXT_RAM_BSS_ATTR static op_status_t st; /* сервер работает в одной задаче */
 	static const char *const WHO[] = { "", "tg", "web", "btn" };
+	char zone[40];
 
 	if (!authed(r)) {
 		return ESP_OK;
@@ -536,6 +544,9 @@ static esp_err_t state_get(httpd_req_t *r)
 	ui_uptime(up, sizeof(up), esp_timer_get_time() / 1000000);
 	cJSON_AddStringToObject(j, "up", up);
 	cJSON_AddBoolToObject(j, "led", cfg()->led);
+	cJSON_AddNumberToObject(j, "tz", cfg()->tz);
+	cfg_zone_label(-1, zone, sizeof(zone));
+	cJSON_AddStringToObject(j, "zone", zone);
 #if CONFIG_ZU_BOARD_STICKS3
 	cJSON_AddBoolToObject(j, "canOff", true);
 	if (display_battery() >= 0) { /* -1 - заряд не прочитался */
@@ -621,6 +632,23 @@ static esp_err_t log_get(httpd_req_t *r)
 	return send_json(r, j);
 }
 
+/* Список поясов не меняется: страница берёт его один раз, а не с каждым опросом. */
+static esp_err_t zones_get(httpd_req_t *r)
+{
+	char s[40];
+
+	if (!authed(r)) {
+		return ESP_OK;
+	}
+	cJSON *j = cJSON_CreateArray();
+
+	for (int i = 0; i < cfg_zone_count(); i++) {
+		cfg_zone_label(i, s, sizeof(s));
+		cJSON_AddItemToArray(j, cJSON_CreateString(s));
+	}
+	return send_json(r, j);
+}
+
 /* Остановить очередь после текущего узла. Замок занят заливкой, поэтому без него. */
 static esp_err_t stop_post(httpd_req_t *r)
 {
@@ -674,6 +702,9 @@ static const char *check_job(const char *act, int i, const char *text)
 	if (strcmp(act, "scan") == 0 || strcmp(act, "release") == 0 || strcmp(act, "led") == 0 ||
 	    strcmp(act, "check") == 0) {
 		return NULL;
+	}
+	if (strcmp(act, "tz") == 0) {
+		return cfg_zone_find(text) >= 0 ? NULL : "Такого часового пояса нет";
 	}
 	if (strcmp(act, "saveall") == 0 || strcmp(act, "save") == 0) {
 		return lib_ok() ? NULL : "Память прошивок недоступна";
@@ -837,6 +868,7 @@ void web_start(void)
 		{ .uri = "/", .method = HTTP_GET, .handler = page_get },
 		{ .uri = "/api/login", .method = HTTP_POST, .handler = login_post },
 		{ .uri = "/api/state", .method = HTTP_GET, .handler = state_get },
+		{ .uri = "/api/zones", .method = HTTP_GET, .handler = zones_get },
 		{ .uri = "/api/log", .method = HTTP_GET, .handler = log_get },
 		{ .uri = "/api/stop", .method = HTTP_POST, .handler = stop_post },
 		{ .uri = "/api/do", .method = HTTP_POST, .handler = do_post },

@@ -48,12 +48,12 @@ void menu_init(void) {}
 
 static const char *TAG = "menu";
 
-typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S_LOG, S_ENTRY, S_SYS, S_BRIGHT, S_SLEEP, S_OLD, S_QR, S_CONFIRM } screen_t;
+typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S_LOG, S_ENTRY, S_SYS, S_BRIGHT, S_SLEEP, S_TZ, S_OLD, S_QR, S_CONFIRM } screen_t;
 
 /* Что сделать с выбранным пунктом. */
 typedef enum {
 	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_ASK, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
-	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_LED, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
+	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_LED, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_TZ, C_TZ_SET, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
 
@@ -134,7 +134,7 @@ static void node_title(int i, char *out, size_t len)
 /* Файлы, которые подходят узлу: из памяти, потом из релиза. */
 static void add_files(int node, cmd_t cmd)
 {
-	char l[96];
+	char l[96], d[24];
 
 	for (int pass = 0; pass < 2; pass++) {
 		const int n = pass ? release_count() : lib_count(), base = pass ? BATCH_REL : 0;
@@ -142,8 +142,8 @@ static void add_files(int node, cmd_t cmd)
 		for (int k = 0; k < n; k++) {
 			if (batch_src_ok(node, base + k)) {
 				fw_name_label(batch_src_name(base + k), l, sizeof(l));
-				add(cmd, base + k, batch_has(node, base + k) ? UI_DOT_GREEN : UI_DOT_NONE, "%s%s",
-				    l, pass ? " (релиз)" : "");
+				add(cmd, base + k, batch_has(node, base + k) ? UI_DOT_GREEN : UI_DOT_NONE, "%s%s%s",
+				    batch_src_date(base + k, d, false), l, pass ? " (релиз)" : "");
 			}
 		}
 	}
@@ -180,6 +180,10 @@ static void build_home(void)
 	} else {
 		add(C_SLEEP, 0, 0, "Сон: выключен");
 	}
+	char zone[40];
+
+	cfg_zone_label(-1, zone, sizeof(zone));
+	add(C_TZ, 0, 0, "Часовой пояс: %s", zone);
 	add(C_OPEN, S_SYS, self_new()[0] ? UI_DOT_YELLOW : 0, "Обновлятор");
 	add(C_REBOOT, 0, 0, "Перезагрузить");
 	add(C_OFF, 0, 0, "Выключить");
@@ -221,7 +225,7 @@ static void build_node(int i)
 
 static void build_queue(void)
 {
-	char name[64], info[128], l[96];
+	char name[64], info[128], l[96], d[24];
 	int on = 0, learn = 0;
 
 	strcpy(s_view.title, "ПРОШИТЬ НЕСКОЛЬКО");
@@ -232,8 +236,10 @@ static void build_queue(void)
 		if (src >= 0) {
 			fw_name_label(batch_src_name(src), l, sizeof(l));
 		}
-		add(C_TOGGLE, i, signal_of(node_get(i)), "[%s] %.40s: %.60s", s_on[i] ? "x" : " ", name,
-		    src >= 0 ? l : src == BATCH_LEARN ? "плату узнаю" : src == BATCH_ASK ? "выбери файл" : "нет файла");
+		add(C_TOGGLE, i, signal_of(node_get(i)), "[%s] %.40s: %.60s%s", s_on[i] ? "x" : " ", name,
+
+		    src >= 0 ? l : src == BATCH_LEARN ? "плату узнаю" : src == BATCH_ASK ? "выбери файл" : "нет файла",
+		    batch_src_date(src, d, true));
 		on += s_on[i];
 		learn += s_on[i] && src == BATCH_LEARN;
 	}
@@ -249,9 +255,10 @@ static void build_queue(void)
 static void build_file(int i)
 {
 	const lib_file_t *f = lib_get(i);
+	char d[24];
 
 	strcpy(s_view.title, "ПРОШИВКА");
-	snprintf(s_view.note, sizeof(s_view.note), "%s", f->name);
+	snprintf(s_view.note, sizeof(s_view.note), "%s%s", batch_src_date(i, d, false), f->name);
 	add(C_STAR, i, 0, f->star ? "Снять отметку " BOARD_BTN : "Заливать по " BOARD_BTN);
 	add(C_DEL, i, 0, "Удалить");
 	add(C_BACK, 0, 0, "Назад");
@@ -259,7 +266,7 @@ static void build_file(int i)
 
 static void build_lib(void)
 {
-	char l[96];
+	char l[96], d[24];
 
 	strcpy(s_view.title, "ПАМЯТЬ");
 	if (!lib_count()) {
@@ -267,7 +274,7 @@ static void build_lib(void)
 	}
 	for (int k = 0; k < lib_count(); k++) {
 		fw_name_label(lib_get(k)->name, l, sizeof(l));
-		add(C_OPEN, S_FILE | k << 8, lib_get(k)->star ? UI_DOT_YELLOW : 0, "%s", l);
+		add(C_OPEN, S_FILE | k << 8, lib_get(k)->star ? UI_DOT_YELLOW : 0, "%s%s", l, batch_src_date(k, d, true));
 	}
 	if (net_connected() && !net_local()) {
 		add(C_REL, 0, 0, "Добавить из релиза");
@@ -277,7 +284,7 @@ static void build_lib(void)
 
 static void build_rel(void)
 {
-	char l[96];
+	char l[96], d[24];
 	uint32_t need, room;
 
 	strcpy(s_view.title, "СОХРАНИТЬ В ПАМЯТЬ");
@@ -292,7 +299,7 @@ static void build_rel(void)
 		const bool have = lib_has(f->name, f->size);
 
 		fw_name_label(f->name, l, sizeof(l));
-		add(have ? C_NONE : C_SAVE, k, have ? UI_DOT_GREEN : 0, "%s", l);
+		add(have ? C_NONE : C_SAVE, k, have ? UI_DOT_GREEN : 0, "%s%s", l, batch_src_date(BATCH_REL + k, d, true));
 	}
 	add(C_BACK, 0, 0, "Назад");
 }
@@ -411,7 +418,7 @@ static bool alive(const frame_t *f)
 /* Экраны без списков узлов, файлов и журнала: замок им не нужен, и чужая работа их не задерживает. */
 static bool no_lock(screen_t id)
 {
-	return id == S_HOME || id == S_SYS || id == S_SLEEP || id == S_BRIGHT || id == S_QR || id == S_CONFIRM;
+	return id == S_HOME || id == S_SYS || id == S_SLEEP || id == S_TZ || id == S_BRIGHT || id == S_QR || id == S_CONFIRM;
 }
 
 /* Собрать верхний экран. false - данные сейчас заняты, попробуем ещё раз. */
@@ -454,6 +461,16 @@ static bool build(void)
 			    SLEEP[k] ? "Через %d мин" : "Не спать", SLEEP[k]);
 		}
 		add(C_SLEEP_NOW, 0, 0, "Уснуть сейчас");
+		add(C_BACK, 0, 0, "Назад");
+		break;
+	case S_TZ:
+		strcpy(s_view.title, "ЧАСОВОЙ ПОЯС");
+		for (int k = 0; k < cfg_zone_count(); k++) {
+			char zone[40];
+
+			cfg_zone_label(k, zone, sizeof(zone));
+			add(C_TZ_SET, k, strcmp(cfg_zone_name(k), cfg()->zone) ? 0 : UI_DOT_GREEN, "%s", zone);
+		}
 		add(C_BACK, 0, 0, "Назад");
 		break;
 	case S_OLD: build_old(); break;
@@ -761,6 +778,17 @@ static void choose(void)
 		pop();
 		break;
 	case C_SLEEP_NOW: s_sleep = true; break;
+	case C_TZ:
+		push(S_TZ, 0);
+		top()->sel = cfg_zone_find(cfg()->zone[0] ? cfg()->zone : TZ_DEFAULT);
+		top()->sel = top()->sel < 0 ? 0 : top()->sel;
+		break;
+	case C_TZ_SET:
+		if (cfg_set_zone(arg) != ESP_OK) {
+			show(false, "Не сохранилось");
+		}
+		pop();
+		break;
 	case C_REBOOT: ask("reboot", 0, "", A_STAY, "Да, перезагрузить", "Бот и страница ненадолго пропадут"); break;
 	case C_OFF: ask("off", 0, "", A_STAY, "Да, выключить", "Включить потом: кнопкой питания"); break;
 	case C_BRIGHT:
@@ -808,7 +836,7 @@ static bool free_cmd(void)
 {
 	switch (s_cmd[s_view.sel].cmd) {
 	case C_BACK: case C_AI: case C_BRIGHT: case C_BRIGHT_SET: case C_SOUND: case C_LED: case C_SLEEP: case C_SLEEP_SET:
-	case C_SLEEP_NOW:
+	case C_SLEEP_NOW: case C_TZ: case C_TZ_SET:
 		return true;
 	case C_OPEN:
 		return no_lock((screen_t)(s_cmd[s_view.sel].arg & 0xFF));
