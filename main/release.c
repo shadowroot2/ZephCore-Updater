@@ -3,6 +3,7 @@
 
 #include <stdio.h>
 #include <string.h>
+#include <time.h>
 
 #include "cJSON.h"
 #include "esp_app_desc.h"
@@ -27,6 +28,22 @@ int release_count(void) { return s_n; }
 const rel_file_t *release_file(int i) { return &s_files[i]; }
 const char *release_title(void) { return s_title; }
 
+/* "2026-12-22T10:00:00Z" -> секунды. Часовой пояс на плате не задан, mktime() считает в UTC. */
+static uint32_t parse_time(const char *s)
+{
+	struct tm t = { 0 };
+
+	if (!s || sscanf(s, "%d-%d-%dT%d:%d:%d", &t.tm_year, &t.tm_mon, &t.tm_mday, &t.tm_hour, &t.tm_min,
+			 &t.tm_sec) != 6) {
+		return 0;
+	}
+	t.tm_year -= 1900;
+	t.tm_mon--;
+	const time_t r = mktime(&t);
+
+	return r > 0 ? (uint32_t)r : 0;
+}
+
 static void collect(cJSON *assets, bool repeaters)
 {
 	cJSON *a;
@@ -45,6 +62,7 @@ static void collect(cJSON *assets, bool repeaters)
 		strcpy(f->name, name);
 		strcpy(f->url, url);
 		f->size = (uint32_t)size->valuedouble;
+		f->time = parse_time(cJSON_GetStringValue(cJSON_GetObjectItem(a, "updated_at")));
 		s_n++;
 	}
 }

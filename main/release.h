@@ -7,6 +7,7 @@ typedef struct {
 	char name[96];
 	char url[224];
 	uint32_t size;
+	uint32_t time; /* когда файл выложили, UTC; 0 - неизвестно */
 } rel_file_t;
 
 /* Загрузить список. NULL при успехе. */

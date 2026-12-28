@@ -9,6 +9,7 @@ typedef struct {
 	uint32_t size;
 	bool star; /* выбран для автопрошивки, один на плату */
 	bool rel;  /* скачан из релиза: новая сборка его заменит */
+	uint32_t time; /* когда сохранён, а у файла релиза - когда выложен; 0 - часы не шли */
 } lib_file_t;
 
 typedef void (*lib_progress_fn)(const char *text);

@@ -157,6 +157,34 @@ int main(void)
 	assert(!batch_star_move(lib, nlib, "lilygo_techo-companion-433-OTA-2.zip") && lib[4].star && !lib[5].star);
 	assert(!batch_star_move(lib, nlib, "t1000_e-companion-OTA-3.zip") && lib[1].star); /* не сохранился */
 
+	/* Из сборок одной прошивки - самая свежая, своя она или из релиза. */
+	reset();
+	L("rak4631-repeater-OTA-own.zip", 1, false);
+	R("rak4631-repeater-OTA-rel.zip", 2);
+	R("rak4631-companion-OTA-rel.zip", 3);
+	jrn_add(dev[0].ble.addr, 1, "n", "rak4631-repeater-OTA-0.zip", NULL);
+	rel[0].time = rel[1].time = 100;
+	assert(batch_default(0) == BATCH_REL); /* своя без времени */
+	lib[0].time = 50;
+	assert(batch_default(0) == BATCH_REL);
+	lib[0].time = 200;
+	assert(batch_default(0) == 0);
+	L("rak4631-repeater-OTA-rel.zip", 2, false); /* копию релиза скачали позже своей: она не свежее */
+	lib[1].time = 300;
+	assert(batch_default(0) == 0);
+	rel[0].time = 250; /* вышел новый релиз */
+	assert(batch_default(0) == 1);
+	rel[0].time = 100;
+	L("rak4631-repeater-OTA-own2.zip", 4, false); /* две своих */
+	lib[2].time = 220;
+	assert(batch_default(0) == 2);
+	lib[2].time = lib[0].time = 0; nrel = 0; lib[1].time = 0;
+	assert(batch_default(0) == BATCH_ASK); /* сравнить не по чему */
+	unlink(JRN_PATH); jrn_load(); /* узел незнаком: ⭐ на прежней, предложим свежую */
+	lib[1].star = true; lib[1].time = 100; lib[2].time = 220;
+	assert(batch_default(0) == 2);
+	assert(!batch_star_move(lib, nlib, "rak4631-repeater-OTA-own.zip") && lib[1].star); /* отмеченная свежее */
+
 	/* Удаляем только прежнюю сборку из релиза: не свою, не ⭐, не другую роль и не саму новую. */
 	const char *fresh = "t1000_e-companion-OTA-9.zip";
 

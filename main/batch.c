@@ -55,17 +55,43 @@ bool batch_has(int node, int src)
 	return j && j->ok && strcmp(j->file, batch_src_name(src)) == 0;
 }
 
-/* Файл релиза, а если он уже сохранён - его копия в памяти. */
-static int prefer_lib(int k)
+/* Когда появился файл. Копия из релиза в памяти не свежее самого релиза. */
+static uint32_t src_time(int src)
 {
-	const rel_file_t *r = release_file(k);
+	if (src >= BATCH_REL) {
+		return release_file(src - BATCH_REL)->time;
+	}
+	const lib_file_t *f = lib_get(src);
 
-	for (int i = 0; i < lib_count(); i++) {
-		if (lib_get(i)->size == r->size && strcmp(lib_get(i)->name, r->name) == 0) {
-			return i;
+	for (int k = 0; k < release_count(); k++) {
+		const rel_file_t *r = release_file(k);
+
+		if (r->size == f->size && strcmp(r->name, f->name) == 0) {
+			return r->time;
 		}
 	}
-	return net_local() ? BATCH_NONE : BATCH_REL + k;
+	return f->time;
+}
+
+/* Всего файлов в памяти и в релизе, n-й из них. */
+static int src_total(void) { return lib_count() + release_count(); }
+static int src_at(int n) { return n < lib_count() ? n : BATCH_REL + n - lib_count(); }
+
+/* Самая свежая доступная сборка той же прошивки. Время равно - остаётся src. */
+static int freshest(int node, int src)
+{
+	uint32_t t = src_time(src);
+
+	for (int n = 0; n < src_total(); n++) {
+		const int k = src_at(n);
+
+		if (k != src && fw_same_line(batch_src_name(k), batch_src_name(src)) && src_time(k) > t &&
+		    batch_src_ok(node, k)) {
+			src = k;
+			t = src_time(k);
+		}
+	}
+	return src;
 }
 
 /* Компаньону сами предлагаем только компаньона, а профилю MAMA - только MAMA. Остальное вручную. */
@@ -88,7 +114,7 @@ bool batch_star_move(lib_file_t *f, int n, const char *name)
 			from = i;
 		}
 	}
-	if (to < 0 || from < 0) {
+	if (to < 0 || from < 0 || f[from].time > f[to].time) { /* отмечена своя сборка, она свежее */
 		return false;
 	}
 	f[from].star = false;
@@ -125,18 +151,8 @@ int batch_default(int node)
 	if (j && !role_ok(t, j->file)) {
 		j = NULL; /* роль с тех пор сменили без нас */
 	}
-	/* Загрузчик не сообщает роль, а журнал её помнит: репитер не станет компаньоном. */
-	for (int k = 0; j && k < release_count(); k++) {
-		if (node_fits_name(t, release_file(k)->name) && fw_same_line(j->file, release_file(k)->name)) {
-			int src = prefer_lib(k);
-
-			if (src != BATCH_NONE) {
-				return src;
-			}
-		}
-	}
-	for (int n = 0; n < lib_count() + release_count(); n++) {
-		int src = n < lib_count() ? n : BATCH_REL + n - lib_count();
+	for (int n = 0; n < src_total(); n++) {
+		int src = src_at(n);
 
 		if (!batch_src_ok(node, src)) {
 			continue;
@@ -145,17 +161,23 @@ int batch_default(int node)
 			other = true;
 			continue;
 		}
-		fit = src;
-		fits++;
-		if (src < BATCH_REL && lib_get(src)->star) {
-			star = src;
+		const int top = freshest(node, src);
+
+		if (src < BATCH_REL && lib_get(src)->star) { /* ⭐ выбирает прошивку, а сборку берём свежую */
+			star = top;
 			stars++;
 		}
+		if (top != src) {
+			continue;
+		}
+		fit = src;
+		fits++;
 		if (j && fw_same_line(j->file, batch_src_name(src))) {
 			same = src;
 			sames++;
 		}
 	}
+	/* Загрузчик не сообщает роль, а журнал её помнит: репитер не станет компаньоном. */
 	if (j && fits) { /* другую роль сами не предлагаем */
 		return sames == 1 ? same
 		       : stars == 1 && fw_same_line(j->file, batch_src_name(star)) ? star : BATCH_ASK;

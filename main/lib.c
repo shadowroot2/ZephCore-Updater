@@ -7,6 +7,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <unistd.h>
+#include <utime.h>
 
 #include "batch.h"
 #include "dl.h"
@@ -114,6 +115,7 @@ static void refresh(void)
 		if (stat(path, &st) == 0) {
 			strcpy(s_files[s_n].name, e->d_name);
 			s_files[s_n].star = s_files[s_n].rel = false;
+			s_files[s_n].time = st.st_mtime > 1700000000 ? (uint32_t)st.st_mtime : 0;
 			s_files[s_n++].size = st.st_size;
 		}
 	}
@@ -243,6 +245,25 @@ static bool set_rel(const char *name, bool on)
 	return true;
 }
 
+/* Временем файла релиза считаем не скачивание, а публикацию: иначе он покажется свежее своего. */
+static void stamp(const char *name)
+{
+	char path[128];
+
+	for (int k = 0; k < release_count(); k++) {
+		const uint32_t t = release_file(k)->time;
+
+		for (int i = 0; t && strcmp(release_file(k)->name, name) == 0 && i < s_n; i++) {
+			if (strcmp(s_files[i].name, name) == 0 && s_files[i].time != t) {
+				path_of(name, path, sizeof(path));
+				if (utime(path, &(struct utimbuf){ .actime = t, .modtime = t }) == 0) {
+					s_files[i].time = t;
+				}
+			}
+		}
+	}
+}
+
 /* Файл релиза уже в памяти: пометить его и убрать прежние сборки, тоже скачанные из релиза.
  * Свои файлы пользователя и ⭐ не удаляем. */
 static void release_saved(const char *name, bool fresh)
@@ -253,6 +274,7 @@ static void release_saved(const char *name, bool fresh)
 	if (!set_rel(name, true)) {
 		return;
 	}
+	stamp(name);
 	if (fresh && batch_star_move(s_files, s_n, name)) {
 		s_moved += save_marks(STARS);
 		refresh(); /* не записалось - ⭐ осталась на прежнем файле, и он не удалится */
