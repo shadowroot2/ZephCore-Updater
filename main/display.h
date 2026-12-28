@@ -6,8 +6,6 @@ void display_init(void);
 bool display_on_battery(void);
 /* Заряд аккумулятора в процентах, -1 - неизвестен. */
 int display_battery(void);
-/* Аккумулятор сейчас заряжается. */
-bool display_charging(void);
 typedef enum { BYE_NONE, BYE_OFF, BYE_LOW /* сел аккумулятор */, BYE_REBOOT } bye_t;
 /* Попрощаться и выключить питание или перезагрузиться. Звать под op_try() и замок не отпускать.
  * Возвращается сразу. */

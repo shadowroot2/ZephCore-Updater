@@ -87,7 +87,7 @@ fetch('/info').then(function(r){return r.json()}).then(function(d){
   saved=d.ssid;$('ssid').value=d.ssid;$('admin').value=d.admin;
   if(d.ssid)$('pass').placeholder='не менять';
   if(d.token)$('token').placeholder='не менять';
-  $('ver').textContent=' · версия '+d.ver;
+  $('ver').textContent=' · v.'+d.ver;
   if(d.aikey)$('aikey').placeholder='не менять';
   if(d.webpass)$('webpass').placeholder='не менять';
   if(!d.apdef)$('appass').placeholder='не менять';

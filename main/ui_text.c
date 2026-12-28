@@ -165,7 +165,7 @@ static void version(char *out, size_t len, const char *s)
 	}
 }
 
-/* "Заряд 78% (3.95v)" из "🔋 78% (3.95v)\n", "На зарядке 92% (4.10v)" из "🔋 92% (4.10v), на зарядке\n" */
+/* "Заряд 78% (3.95v)" из "🔋 78% (3.95v)\n", на зарядке в конце ещё " ⚡" */
 static void battery(char *out, size_t len, const char *s)
 {
 	const char *b = strstr(s, "🔋 "), *e = b ? b : strstr(s, "🪫 ");
@@ -173,9 +173,7 @@ static void battery(char *out, size_t len, const char *s)
 
 	if (e) {
 		e += strlen("🔋 ");
-		const int n = strcspn(e, ",\n");
-
-		snprintf(row, sizeof(row), "%s %.*s", e[n] == ',' ? "На зарядке" : "Заряд", n, e);
+		snprintf(row, sizeof(row), "Заряд %.*s", (int)strcspn(e, "\n"), e);
 		add(out, len, row, sizeof(row), COLS);
 	}
 }

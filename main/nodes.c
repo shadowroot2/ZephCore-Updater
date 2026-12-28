@@ -218,7 +218,7 @@ void node_batt(const target_t *t, char *out, size_t len)
 		out[0] = 0;
 	} else if (t->pct >= 0) {
 		snprintf(out, len, "%s %d%% (%u.%02uv)%s", t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv,
-			 t->chg ? ", на зарядке" : "");
+			 t->chg ? " ⚡" : "");
 	} else {
 		snprintf(out, len, "🔋 %u.%02uv", v, cv);
 	}
@@ -439,6 +439,8 @@ static bool own(const target_t *t)
 	return t->asked || ble_comp_known(&t->ble) || jrn_node(t) || node_alias(mac, name, sizeof(name)) ||
 	       node_alias(t->ble.addr, name, sizeof(name));
 }
+
+bool node_own(int i) { return own(&s_dev[i]); }
 
 int nodes_own(void)
 {

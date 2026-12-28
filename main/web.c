@@ -454,6 +454,7 @@ static cJSON *node_json(int i)
 	cJSON_AddStringToObject(o, "name", name);
 	cJSON_AddStringToObject(o, "info", info);
 	cJSON_AddBoolToObject(o, "ready", node_ready(t));
+	cJSON_AddBoolToObject(o, "arch", intake_plan(i) != BATCH_NONE); /* пригодится файл из присланного архива */
 	cJSON_AddBoolToObject(o, "usable", node_usable(t)); /* иначе сначала узнать плату */
 	cJSON_AddBoolToObject(o, "wifi", t->wifi);
 	if (fw && fw->kind != FW_SELF) {
@@ -551,7 +552,6 @@ static esp_err_t state_get(httpd_req_t *r)
 	if (display_battery() >= 0) { /* -1 - заряд не прочитался */
 		cJSON_AddNumberToObject(j, "batt", display_battery());
 		cJSON_AddBoolToObject(j, "usb", !display_on_battery());
-		cJSON_AddBoolToObject(j, "chg", display_charging());
 	}
 #endif
 	cJSON_AddStringToObject(j, "btn", BOARD_BTN);
@@ -567,6 +567,7 @@ static esp_err_t state_get(httpd_req_t *r)
 	cJSON_AddStringToObject(j, "resWho", WHO[st.res_who]);
 	cJSON_AddBoolToObject(j, "resOk", st.res_ok);
 	cJSON_AddNumberToObject(j, "resId", st.res_id);
+	cJSON_AddBoolToObject(j, "resArch", st.res_id && st.res_id == intake_res_id());
 	if (peek) { /* списки меняет только хозяин замка */
 		const fw_info_t *fw = fw_store_get();
 		cJSON *nodes = cJSON_AddArrayToObject(j, "nodes");

@@ -74,6 +74,7 @@ bool node_usable(const target_t *t);
  * NULL, если узнали все. */
 const char *nodes_learn(uint32_t mask);
 /* Свои компаньоны рядом: их уже подключали, прошивали или подписывали. Чужие сами не трогаем. */
+bool node_own(int i);
 int nodes_own(void);
 /* Спросить у своих компаньонов версию и заряд. NULL, если ответили все. */
 const char *nodes_ask(void);

@@ -459,6 +459,7 @@ static void do_leave(int i)
 /* ---------- Очередь ---------- */
 
 static bool s_q_on[MAX_DEV], s_q_all; /* s_q_all - начали с «Прошить все» */
+static bool s_q_arch; /* начали с присланного архива: отмечаем только тех, кому он подошёл */
 static int s_q_src[MAX_DEV];
 
 static void show_queue(int msg)
@@ -468,7 +469,7 @@ static void show_queue(int msg)
 	cJSON *kb = NULL;
 	int on = 0, learn = 0, n = snprintf(text, sizeof(text), "%s\nЗалью по одному. "
 				 "При первой ошибке остановлюсь, остальные не трону.\n",
-				 s_q_all ? "🚀 Прошить все узлы" : "📋 Прошить несколько узлов");
+				 s_q_arch ? "🚀 Прошить из архива" : s_q_all ? "🚀 Прошить все узлы" : "📋 Прошить несколько узлов");
 
 	for (int i = 0; i < nodes_count() && n < (int)sizeof(text) - 600; i++) {
 		const int src = s_q_src[i];
@@ -508,22 +509,28 @@ static void show_queue(int msg)
 	show(msg, text, row(kb, "Отмена", 'n', 0));
 }
 
-static void do_queue(bool all)
+static void do_queue(bool all, bool arch)
 {
 	int msg = 0;
 
-	if (!release_count() && !net_local()) { /* без релиза выбор только из памяти */
+	if (!arch && !release_count() && !net_local()) { /* без релиза выбор только из памяти */
 		msg = begin("🔍 Смотрю последний релиз…");
 		release_fetch();
 	}
 	core_touch();
 	s_sel = -1;
 	s_q_all = all;
+	s_q_arch = arch;
 	for (int i = 0; i < MAX_DEV; i++) {
 		s_q_src[i] = i < nodes_count() ? batch_default(i) : BATCH_NONE;
 		/* Компаньоны работают, и среди них бывают соседские: без «Прошить все» их отмечает человек. */
 		s_q_on[i] = s_q_src[i] >= 0 ? (all || node_ready(node_get(i))) && !batch_has(i, s_q_src[i])
 					    : all && s_q_src[i] == BATCH_LEARN;
+		if (arch) {
+			const int plan = i < nodes_count() ? intake_plan(i) : BATCH_NONE;
+
+			s_q_on[i] = plan >= 0 || plan == BATCH_LEARN;
+		}
 	}
 	show_queue(msg);
 }
@@ -543,7 +550,8 @@ static void learn_queue(void)
 	for (int i = 0; i < nodes_count(); i++) {
 		if (mask & 1u << i) {
 			s_q_src[i] = batch_default(i);
-			s_q_on[i] = s_q_src[i] >= 0 && !(s_q_all && batch_has(i, s_q_src[i]));
+			s_q_on[i] = s_q_src[i] >= 0 && !(s_q_all && batch_has(i, s_q_src[i])) &&
+				    !(s_q_arch && intake_plan(i) < 0);
 		}
 	}
 	if (err) {
@@ -609,11 +617,11 @@ static bool on_queue_button(char act, int i)
 {
 	const int node = act == 'J' ? i / 1000 : i;
 
-	if (!strchr("QaqhJjYv", act)) {
+	if (!strchr("QaUqhJjYv", act)) {
 		return false;
 	}
-	if (act == 'Q' || act == 'a') {
-		do_queue(act == 'a');
+	if (act == 'Q' || act == 'a' || act == 'U') {
+		do_queue(act == 'a', act == 'U');
 	} else if (act == 'j') {
 		show_queue(s_cb_msg);
 	} else if (act == 'Y') {
@@ -757,7 +765,15 @@ static void on_document(cJSON *doc)
 		EXT_RAM_BSS_ATTR static char text[1536];
 
 		intake_done(err, text, sizeof(text));
-		cJSON *kb = row(NULL, "💾 К списку", 'F', 0);
+		const int plans = intake_plans();
+		char label[64];
+		cJSON *kb = NULL;
+
+		if (plans) { /* узлы уже найдены: предлагаем сразу, файлы и узлы покажем перед заливкой */
+			snprintf(label, sizeof(label), "🚀 Прошить найденные узлы: %d", plans);
+			kb = row(kb, label, 'U', 0);
+		}
+		kb = row(kb, "💾 К списку", 'F', 0);
 
 		show(msg, text, s_sel >= 0 ? row(kb, "⬅️ К узлу", 'p', s_sel) : kb);
 		return;
@@ -1259,7 +1275,7 @@ static void on_text(const char *t)
 			 "строго для своей платы.\n\n"
 			 "🌐 Веб-страница: %s\n"
 			 "📦 Файл: %s\n"
-			 "⚙️ Версия: %s",
+			 "⚙️ v.%s",
 			 cfg_ai() ? "Вопрос о ZephCore напиши обычным сообщением, отвечу по документации"
 				  : "ИИ-помощник выключен, включить: /ai",
 			 web, fw ? fw->name : "ещё не выбран", esp_app_get_description()->version);
@@ -1729,7 +1745,7 @@ static void bot_task(void *arg)
 			mark_valid();
 			const char *ver = esp_app_get_description()->version;
 			char hi[384], web[96];
-			int n = snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, версия %s", ver);
+			int n = snprintf(hi, sizeof(hi), "🟢 Обновлятор на связи, v.%s", ver);
 
 #if CONFIG_ZU_BOARD_STICKS3
 			const int pct = display_battery();

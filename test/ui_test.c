@@ -53,7 +53,7 @@ int main(int argc, char **argv)
 	u = b, u.mode = UI_LOCAL, u.clients = 1, u.batt = 12;
 	strcpy(u.ssid, "ZephCore Updater"), strcpy(u.pass, "zephcore"), strcpy(u.addr, "http://192.168.4.1");
 	shot("02-local", &u);
-	u.mode = UI_SETUP, u.usb = u.charging = true;
+	u.mode = UI_SETUP, u.usb = true;
 	strcpy(u.ssid, "ZephCore-Updater-Config");
 	shot("03-setup", &u);
 	u = b, u.mode = UI_CONNECTING;
@@ -104,7 +104,7 @@ int main(int argc, char **argv)
 	for (int i = 0; i < 14; i++) {
 		char name[16];
 
-		u = b, u.batt = LEVEL[i % 7], u.usb = u.charging = i >= 7;
+		u = b, u.batt = LEVEL[i % 7], u.usb = i >= 7;
 		snprintf(name, sizeof(name), "50-batt-%02d", i);
 		shot(name, &u);
 	}
@@ -112,7 +112,7 @@ int main(int argc, char **argv)
 	u = b, u.busy = true, u.job = UI_SCAN, u.found = 2, u.tick = 20;
 	strcpy(u.text, "🔍 Ищу узлы рядом, около 10 секунд…");
 	shot("30-scan", &u);
-	u.found = -1, u.job = UI_DOWNLOAD, u.pct = 63, u.usb = u.charging = true;
+	u.found = -1, u.job = UI_DOWNLOAD, u.pct = 63, u.usb = true;
 	strcpy(u.text, "⬇️ Скачиваю xiao_nrf52840-repeater-OTA-cb056ec58.zip…");
 	shot("31-download", &u);
 	static ui_item_t it[8] = {
@@ -222,7 +222,7 @@ int main(int argc, char **argv)
 	static const char *const RES[] = {
 		"✅ Залито, компаньон запустился, версия v1.17.1-zephcore.\n\n🕐 Часы выставил, 📡 advert на всю сеть отправил.",
 		"✅ Залито, компаньон запустился, версия v1.17.1-zephcore.\n\n🪫 24% (3.46v)\n🕐 Часы выставил, 📡 advert на всю сеть отправил.",
-		"✅ Залито, компаньон запустился, версия v1.18.4-zephcore.\n\n🔋 100% (4.18v), на зарядке\n🕐 Часы выставил, 📡 advert на всю сеть отправил.",
+		"✅ Залито, компаньон запустился, версия v1.18.4-zephcore.\n\n🔋 100% (4.18v) ⚡\n🕐 Часы выставил, 📡 advert на всю сеть отправил.",
 		"✅ Залито, компаньон запустился.\n\n⚠️ Часы и advert: не вижу узел в эфире",
 		"✅ Очередь: прошито 1 из 1\n\n✅ ShadoW T1000-E\n\nПроверь версии через удалённый CLI.",
 		"❌ Очередь: прошито 1 из 3, остановился на ошибке\n\n✅ Балкон\n❌ ShadoW M8\n⏸ Гараж\n\n❌ PIN не подошёл. Проверь его в узле (get pin) и в настройках обновлятора\n\nУзел не тронут, работает как раньше.\n\n⏸ Эти узлы не тронуты.",

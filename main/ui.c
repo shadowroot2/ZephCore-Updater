@@ -67,7 +67,13 @@ static uint32_t next(const char **p)
 
 static const uint16_t *glyph(uint32_t c)
 {
+	/* ⚡ - единственный эмодзи, который рисуем: узел на зарядке */
+	static const uint16_t BOLT[FONT_H] = { [5] = 0x0600, 0x0C00, 0x1800, 0x3000, 0x7E00, 0x0C00, 0x1800, 0x3000, 0x6000, 0x4000 };
 	int lo = 0, hi = FONT_N - 1;
+
+	if (c == 0x26A1) {
+		return BOLT;
+	}
 
 	while (lo <= hi) {
 		int m = (lo + hi) / 2;
@@ -222,12 +228,12 @@ static void bolt(int x, int y, uint16_t color)
 
 #define BATT_W 54 /* помещаются молния и "100%" */
 
-/* Батарейка: заливка по уровню, проценты поверх, при зарядке ещё и молния. */
+/* Батарейка: заливка по уровню, проценты поверх, от USB ещё и молния. */
 static void battery(const ui_t *u)
 {
 	const int x = UI_W - 4 - 3 - BATT_W, y = 2, h = BAR - 4, in = BATT_W - 4;
 	const int pct = u->batt > 100 ? 100 : u->batt;
-	const bool charge = u->charging && pct >= 0;
+	const bool charge = u->usb && pct >= 0;
 	char b[8] = "USB";
 
 	if (pct < 0 && !u->usb) {

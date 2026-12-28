@@ -69,7 +69,7 @@ static i2c_master_dev_handle_t s_pm1;
 static esp_lcd_panel_handle_t s_panel;
 static SemaphoreHandle_t s_sent;
 static uint16_t *s_frame, *s_strip;
-static volatile bool s_battery, s_charging, s_off;
+static volatile bool s_battery, s_off;
 static volatile bye_t s_bye;
 static volatile int s_pct = -1;
 static SemaphoreHandle_t s_dark; /* экран погашен, можно спать */
@@ -248,9 +248,7 @@ static void read_power(ui_t *u)
 	avg += mv - avg / 16;
 	u->usb = usb;
 	s_battery = !usb;
-	pm1_read(0x12, &in, 1); /* GPIO0 внизу - идёт зарядка */
-	u->charging = usb && !(in & 1);
-	s_charging = u->charging;
+	pm1_read(0x12, &in, 1); /* GPIO0 внизу - идёт зарядка. У полного аккумулятора то идёт, то нет, поэтому только в журнал */
 
 	const int pct = percent(avg / 16);
 
@@ -261,7 +259,7 @@ static void read_power(ui_t *u)
 	if (!logged || esp_timer_get_time() - logged > 60 * 1000000LL) {
 		logged = esp_timer_get_time();
 		ESP_LOGI(TAG, "аккумулятор %d мВ (сейчас %d), %d %%, USB %d мВ%s", avg / 16, mv,
-			 u->batt, vin, u->charging ? ", заряжается" : "");
+			 u->batt, vin, usb && !(in & 1) ? ", заряжается" : "");
 		/* Заданиям нужен цельный кусок под стек, см. job_start() */
 		ESP_LOGI(TAG, "внутренняя память: свободно %u, цельный кусок %u, минимум был %u",
 			 (unsigned)heap_caps_get_free_size(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
@@ -370,7 +368,6 @@ static void read_state(ui_t *u)
 
 bool display_on_battery(void) { return s_battery; }
 int display_battery(void) { return s_pct; }
-bool display_charging(void) { return s_charging; }
 void display_bye(bye_t why) { s_bye = why; }
 
 void display_off(void)
@@ -525,7 +522,6 @@ static void display_task(void *arg)
 		/* Заряд меняется сам по себе, экран из-за него не будим. */
 		last.batt = now.batt;
 		last.usb = now.usb;
-		last.charging = now.charging;
 		last.tick = now.tick;
 		if (first || memcmp(&now, &last, sizeof(now)) != 0 || now.busy ||
 		    gpio_get_level(PIN_KEY1) == 0 || gpio_get_level(PIN_KEY2) == 0) {

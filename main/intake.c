@@ -5,9 +5,11 @@
 #include <string.h>
 
 #include "arch.h"
+#include "batch.h"
 #include "esp_attr.h"
 #include "esp_log.h"
 #include "fw_store.h"
+#include "jrn.h"
 #include "led.h"
 #include "lib.h"
 #include "nodes.h"
@@ -23,6 +25,10 @@ static char s_file[96];
 static int s_idx, s_saved, s_had, s_bad, s_other;
 static uint64_t s_mine; /* файлы, сохранённые до обрыва связи: в архиве они идут в том же порядке */
 EXT_RAM_BSS_ATTR static char s_list[600], s_fail[600];
+#define MAX_IN 48
+EXT_RAM_BSS_ATTR static char s_in[MAX_IN][96]; /* файлы этого архива, которые есть в памяти */
+static int s_in_n;
+static uint32_t s_res_id;
 
 static void note(char *buf, size_t size, const char *fmt, ...) __attribute__((format(printf, 3, 4)));
 static void note(char *buf, size_t size, const char *fmt, ...)
@@ -66,6 +72,9 @@ static void on_close(void)
 	err = err ? err : lib_save_quiet(&had);
 	fw_store_clear();
 	ESP_LOGI(TAG, "%s: %s", s_file, err ? err : had ? "уже в памяти" : "сохранён");
+	if (!err && s_in_n < MAX_IN) {
+		strcpy(s_in[s_in_n++], s_file);
+	}
 	if (err) {
 		s_bad++;
 		note(s_fail, sizeof(s_fail), "\n• %s: %s", s_file, err);
@@ -89,6 +98,8 @@ const char *intake_begin(const char *name, uint32_t size, bool again)
 	s_size = size;
 	s_idx = s_saved = s_had = s_bad = s_other = 0;
 	s_list[0] = s_fail[0] = 0;
+	s_in_n = 0;
+	s_res_id = 0;
 	if (!again) {
 		s_mine = 0;
 	}
@@ -146,6 +157,76 @@ const char *intake_write(const void *data, uint32_t len)
 bool intake_complete(void) { return s_got == s_size; }
 bool intake_archive(void) { return s_mode == IN_ARCH; }
 
+static bool from_archive(const char *file)
+{
+	for (int i = 0; i < s_in_n; i++) {
+		if (strcmp(s_in[i], file) == 0) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/* Файл уже стоит в узле. Пересобранная прошивка бывает с прежним именем: если её сохранили позже, чем шили узел,
+ * это другая сборка. Точно такой же файл при повторной загрузке дату не меняет. */
+static bool installed(int node, int src)
+{
+	const jrn_t *j = jrn_node(node_get(node));
+
+	return batch_has(node, src) && !(j && j->when && batch_src_time(src) > j->when);
+}
+
+int intake_plan(int node)
+{
+	const int src = batch_default(node);
+
+	if (src >= 0) {
+		return from_archive(batch_src_name(src)) && !installed(node, src) ? src : BATCH_NONE;
+	}
+	for (int i = 0; src == BATCH_LEARN && node_own(node) && i < s_in_n; i++) {
+		if (strstr(s_in[i], "-companion")) {
+			return src;
+		}
+	}
+	for (int k = 0; src == BATCH_ASK && k < lib_count(); k++) {
+		if (from_archive(lib_get(k)->name) && batch_src_ok(node, k)) {
+			return src;
+		}
+	}
+	return BATCH_NONE;
+}
+
+int intake_plans(void)
+{
+	int n = 0;
+
+	for (int i = 0; s_in_n && i < nodes_count(); i++) {
+		n += intake_plan(i) != BATCH_NONE;
+	}
+	return n;
+}
+
+uint32_t intake_res_id(void) { return s_res_id; }
+
+/* Каким из уже найденных узлов пригодится архив. */
+static void offer(char *out, size_t len)
+{
+	char name[64], info[128];
+
+	if (!intake_plans()) {
+		return;
+	}
+	note(out, len, "\n\n🚀 Можно сразу прошить:");
+	for (int i = 0; i < nodes_count(); i++) {
+		const int src = intake_plan(i);
+
+		if (src != BATCH_NONE) {
+			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+			note(out, len, "\n• %s%s", name, src == BATCH_ASK ? ": выбери файл" : src == BATCH_LEARN ? ": сначала узнаю плату" : "");
+		}
+	}
+}
+
 bool intake_done(const char *err, char *out, size_t len)
 {
 	char sum[64];
@@ -173,9 +254,14 @@ bool intake_done(const char *err, char *out, size_t len)
 		note(out, len, "\n\nНе прошивки, пропустил: %d", s_other);
 	}
 	note(out, len, "\n\n%s", sum);
+	offer(out, len);
 	utf8_clean_text(out);
 	led_set(ok ? LED_OK : LED_ERROR);
 	core_touch();
 	op_result(ok, out);
+	EXT_RAM_BSS_ATTR static op_status_t st;
+
+	op_get_status(&st);
+	s_res_id = st.res_id;
 	return ok;
 }
