@@ -19,7 +19,7 @@ button.go{background:var(--acc);color:var(--card)}button.dim{border-color:var(--
 input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-offset:2px}
 .node{text-align:left;color:var(--fg);border-color:var(--line)}.node[aria-pressed=true]{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
 .node+p{margin-top:12px}.node small{display:block;font-weight:400;padding-left:1.7em}
-.file{display:flex;gap:8px;align-items:center;padding:8px 0;border-top:1px solid var(--line)}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file small{display:block}.file button{width:auto;margin:0;flex:none}
+.file{display:flex;gap:8px;align-items:center;padding:10px 12px;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px}.file+p{margin-top:12px}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file small{display:block}.file button{width:auto;margin:0;flex:none}
 .q{border-top:1px solid var(--line);padding:10px 0}.q label{display:flex;gap:10px;align-items:center;font-weight:600}.q input{width:22px;height:22px;margin:0;flex:none}.q small{display:block}
 select{width:100%;padding:10px;margin-top:8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
 .idle{padding:6px 0;margin:0}.idle small{display:block;padding-left:1.7em}
@@ -70,7 +70,7 @@ function library(a){
   c.append(el('p','mut',S.libSum));
   if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка '+S.btn+' на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
   S.lib.forEach((f,i)=>{
-    const d=el('div','file'),n=el('span','',f.file);n.append(el('small','',when(f.at)+' · '+mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
+    const d=el('div','file'),n=el('span');n.append(el('b','',f.file),el('small','',when(f.at)+' · '+mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
     const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
     const z=el('button','dim',f.star?'⭐':'☆',()=>act('star',i));z.setAttribute('aria-label','Для автопрошивки: '+f.file);z.setAttribute('aria-pressed',f.star);
     d.append(n,z,b);c.append(d)});
@@ -131,7 +131,7 @@ function journal(a){
   c.append(el('button','dim',logOpen?'Скрыть':'Показать записи: '+S.log,()=>{logOpen=!logOpen;if(logOpen&&logRev!==S.logRev)loadLog();draw()}));
   if(logOpen&&log){
     log.forEach(e=>{const d=el('div','file'),t=el('span','',(e.ok?'✅ ':'❌ ')+e.node);
-      t.append(el('small','',e.file),el('small','mut',when(e.at)+(e.err?' · '+e.err:'')));
+      const w=el('small');w.append(el('b','',e.file));t.append(w,el('small','mut',when(e.at)+(e.err?' · '+e.err:'')));
       if(e.other)t.append(el('small','','🆕 в последнем релизе другая сборка'));d.append(t);c.append(d)});
     c.append(el('p','mut','Здесь только то, что прошивал сам обновлятор.'))}
   a.append(c)}
