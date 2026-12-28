@@ -53,7 +53,7 @@ typedef enum { S_HOME, S_NODES, S_NODE, S_QUEUE, S_PICK, S_LIB, S_FILE, S_REL, S
 /* Что сделать с выбранным пунктом. */
 typedef enum {
 	C_NONE, C_BACK, C_CLOSE, C_OPEN, C_SCAN, C_ASK, C_NODE, C_NODE_FILE, C_LEAVE, C_QUEUE, C_TOGGLE, C_ALL,
-	C_PICKED, C_GO, C_STAR, C_DEL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_TZ, C_TZ_SET, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
+	C_PICKED, C_GO, C_STAR, C_DEL, C_DEL_ALL, C_REL, C_SAVE, C_SAVE_ALL, C_AI, C_BRIGHT, C_BRIGHT_SET, C_SOUND, C_SLEEP, C_SLEEP_SET, C_SLEEP_NOW, C_TZ, C_TZ_SET, C_REBOOT, C_OFF, C_CHECK, C_UPD, C_HOME, C_SETUP,
 	C_WIPE, C_WIPE_ALL, C_YES,
 } cmd_t;
 
@@ -277,6 +277,9 @@ static void build_lib(void)
 	}
 	if (net_connected() && !net_local()) {
 		add(C_REL, 0, 0, "Добавить из релиза");
+	}
+	if (lib_count() > 1) {
+		add(C_DEL_ALL, 0, 0, "Удалить все");
 	}
 	add(C_BACK, 0, 0, "Назад");
 }
@@ -745,6 +748,10 @@ static void choose(void)
 	case C_DEL:
 		snprintf(t, sizeof(t), "Удалить %s?", lib_get(arg)->name);
 		ask("del", arg, "", A_STAY, "Да, удалить", t);
+		break;
+	case C_DEL_ALL:
+		snprintf(t, sizeof(t), "Удалить все прошивки: %d? Свои и отмеченные тоже", lib_count());
+		ask("delall", 0, "", A_STAY, "Да, удалить все", t);
 		break;
 	case C_REL: job("release", 0, "", A_REL, 0, true); break;
 	case C_SAVE: job("saverel", arg, "", A_STAY, 0, false); break;

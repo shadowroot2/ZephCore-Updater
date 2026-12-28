@@ -259,7 +259,7 @@ bool tg_edit(int msg_id, const char *text, cJSON *kb)
 	return ok;
 }
 
-const char *tg_download(const char *file_id, uint32_t size)
+const char *tg_download(const char *file_id, uint32_t size, const char *name)
 {
 	char url[384];
 	cJSON *b = cJSON_CreateObject(), *root;
@@ -274,5 +274,5 @@ const char *tg_download(const char *file_id, uint32_t size)
 	}
 	snprintf(url, sizeof(url), "https://api.telegram.org/file/bot%s/%s", cfg()->token, path);
 	cJSON_Delete(root);
-	return dl_to_store(url, size);
+	return dl_to_intake(url, size, name);
 }

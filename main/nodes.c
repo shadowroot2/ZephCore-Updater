@@ -217,7 +217,8 @@ void node_batt(const target_t *t, char *out, size_t len)
 	if (!t->mv) {
 		out[0] = 0;
 	} else if (t->pct >= 0) {
-		snprintf(out, len, "%s %d%% (%u.%02uv)", t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv);
+		snprintf(out, len, "%s %d%% (%u.%02uv)%s", t->pct <= 30 ? "🪫" : "🔋", t->pct, v, cv,
+			 t->chg ? ", на зарядке" : "");
 	} else {
 		snprintf(out, len, "🔋 %u.%02uv", v, cv);
 	}
@@ -226,7 +227,7 @@ void node_batt(const target_t *t, char *out, size_t len)
 /* "v1.18.3 · 🔋 78% (3.95v)": что узнали о компаньоне. */
 static void health(const target_t *t, char *out, size_t len)
 {
-	char b[32];
+	char b[64];
 
 	node_batt(t, b, sizeof(b));
 	snprintf(out, len, "%s%s%s", t->ver, t->ver[0] && b[0] ? " · " : "", b);
@@ -256,7 +257,7 @@ void node_describe(const target_t *t, char *name, size_t nlen, char *info, size_
 			 t->wifi ? m[4] : m[1], t->wifi ? m[5] : m[0]);
 	} else {
 		const char *part[] = { alias ? air : "", t->board, NULL };
-		char h[64];
+		char h[96];
 		size_t n = 0;
 
 		health(t, h, sizeof(h));
@@ -323,6 +324,7 @@ static void remember(target_t *t, const target_t *old, int n)
 				memcpy(t->ver, old[i].ver, sizeof(t->ver));
 				t->mv = old[i].mv;
 				t->pct = old[i].pct;
+				t->chg = old[i].chg;
 				t->asked = old[i].asked;
 			}
 			return;
@@ -390,6 +392,7 @@ static void keep(target_t *t, const ble_comp_t *c)
 	memcpy(t->ver, c->ver, sizeof(t->ver));
 	t->mv = c->mv;
 	t->pct = c->pct;
+	t->chg = c->chg;
 	t->asked = esp_timer_get_time();
 }
 
@@ -450,7 +453,7 @@ int nodes_own(void)
 const char *nodes_ask(void)
 {
 	static char res[1024];
-	char name[64], info[128], h[64];
+	char name[64], info[128], h[96];
 	const int all = nodes_own();
 	int n = 0, k = 0;
 	bool bad = false;
@@ -748,7 +751,7 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 			 t.wifi ? "Точка узла осталась открытой: повтори или отправь stop ota."
 				: "Узел остался в DFU: нажми «Поиск устройств» и повтори.");
 	} else if (hello) {
-		char b[32];
+		char b[64];
 
 		node_batt(&s_dev[i], b, sizeof(b));
 		snprintf(out, len, "✅ Залито, компаньон запустился%s%s.\n\n%s%s%s%s", ver[0] ? ", версия " : "", ver, b,

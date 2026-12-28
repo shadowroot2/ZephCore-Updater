@@ -16,4 +16,4 @@ int tg_last_status(void);
 int tg_send(const char *text, cJSON *kb);
 bool tg_edit(int msg_id, const char *text, cJSON *kb);
 /* Скачать файл в fw_store. NULL при успехе. */
-const char *tg_download(const char *file_id, uint32_t size);
+const char *tg_download(const char *file_id, uint32_t size, const char *name);

@@ -941,7 +941,8 @@ static void battery(ble_comp_t *out)
 
 	out->mv = 0;
 	out->pct = -1;
-	/* "battery: 3.95 V (78%)" */
+	out->chg = false;
+	/* "battery: 3.95 V (78%)", на зарядке "battery: 4.10 V (92%, charging)" */
 	if (ask((const uint8_t *)CMD, sizeof(CMD) - 1, PKT_CLI_REPLY, &f, 5000) == PKT_CLI_REPLY) {
 		char s[64];
 
@@ -949,12 +950,13 @@ static void battery(ble_comp_t *out)
 		if (sscanf(s, "battery: %u.%u V (%u%%)", &v, &cv, &pct) == 3 && v < 60 && cv < 100 && pct <= 100) {
 			out->mv = v * 1000 + cv * 10;
 			out->pct = pct;
+			out->chg = strstr(s, "%, charging)") != NULL;
 		}
 	}
 	if (!out->mv && ask(q, sizeof(q), PKT_BATTERY, &f, 5000) == PKT_BATTERY && f.len >= 3) {
 		out->mv = f.d[1] | f.d[2] << 8;
 	}
-	ESP_LOGI(TAG, "аккумулятор: %u мВ, %d%%", out->mv, out->pct);
+	ESP_LOGI(TAG, "аккумулятор: %u мВ, %d%%%s", out->mv, out->pct, out->chg ? ", на зарядке" : "");
 }
 
 const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out)

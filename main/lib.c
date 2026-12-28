@@ -309,6 +309,46 @@ const char *lib_save_current(void)
 	return err;
 }
 
+/* В памяти лежит точно то же, что в fw_store. */
+static bool same_file(const char *name)
+{
+	static uint8_t b[512];
+	const uint32_t size = fw_store_size();
+	char path[128];
+	bool same = lib_has(name, size);
+
+	path_of(name, path, sizeof(path));
+	int fd = same ? open(path, O_RDONLY) : -1;
+
+	same = fd >= 0;
+	for (uint32_t off = 0; same && off < size;) {
+		const uint32_t n = size - off > sizeof(b) ? sizeof(b) : size - off;
+
+		same = read(fd, s_buf, n) == (ssize_t)n && fw_store_read_raw(off, b, n) == ESP_OK && memcmp(s_buf, b, n) == 0;
+		off += n;
+	}
+	if (fd >= 0) {
+		close(fd);
+	}
+	return same;
+}
+
+const char *lib_save_quiet(bool *had)
+{
+	const fw_info_t *fw = fw_store_get();
+
+	if (!fw || fw->kind == FW_SELF) {
+		return "это не прошивка узла";
+	}
+	*had = same_file(fw->name);
+	const char *err = *had ? NULL : write_out(fw->name);
+
+	if (!err && !*had) {
+		set_rel(fw->name, false); /* файл пользователя: сами не удалим */
+	}
+	return err;
+}
+
 const char *lib_load(int i)
 {
 	const lib_file_t f = s_files[i];
@@ -351,6 +391,28 @@ const char *lib_delete(int i)
 	snprintf(res, sizeof(res), "%s %s", err ? "❌ Не удалён" : "🗑 Удалён из памяти:", s_files[i].name);
 	ESP_LOGI(TAG, "%s", res);
 	refresh();
+	core_touch();
+	op_result(!err, res);
+	return err;
+}
+
+const char *lib_delete_all(void)
+{
+	char path[128], res[128];
+	int gone = 0;
+
+	for (int i = 0; i < s_n; i++) {
+		path_of(s_files[i].name, path, sizeof(path));
+		gone += unlink(path) == 0;
+	}
+	refresh();
+	/* Иначе файл с прежним именем снова получил бы старую отметку. */
+	save_marks(STARS);
+	save_marks(RELS);
+	const char *err = s_n ? "Удалились не все прошивки, попробуй ещё раз" : NULL;
+
+	snprintf(res, sizeof(res), "%s. Удалено: %d", err ? "❌ Удалились не все прошивки" : "🗑 Память очищена", gone);
+	ESP_LOGI(TAG, "%s", res);
 	core_touch();
 	op_result(!err, res);
 	return err;

@@ -27,6 +27,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "fw_store.h"
+#include "intake.h"
 #include "jrn.h"
 #include "led.h"
 #include "lib.h"
@@ -163,7 +164,9 @@ static void job_task(void *arg)
 		report(out);
 		lib_fetch_release(s_job.i);
 	} else if (strcmp(s_job.act, "file") == 0) {
-		if (!core_file_done(s_job.text, s_job.err) && s_job.i) {
+		if (intake_archive()) { /* прошивки уже в памяти, осталось рассказать */
+			intake_done(s_job.err, out, sizeof(out));
+		} else if (!core_file_done(s_job.text, s_job.err) && s_job.i) {
 			lib_save_current();
 			fw_store_clear();
 		}
@@ -213,6 +216,8 @@ static void job_task(void *arg)
 		quiet = true;
 	} else if (strcmp(s_job.act, "del") == 0) {
 		lib_delete(s_job.i);
+	} else if (strcmp(s_job.act, "delall") == 0) {
+		lib_delete_all();
 	} else if (strcmp(s_job.act, "check") == 0) {
 		op_status(-1, "🔍 Проверяю обновления…");
 		const char *err = self_check();
@@ -690,6 +695,9 @@ static const char *check_job(const char *act, int i, const char *text)
 	if (strcmp(act, "load") == 0 || strcmp(act, "del") == 0 || strcmp(act, "star") == 0) {
 		return i >= 0 && i < lib_count() ? NULL : "Такого файла нет";
 	}
+	if (strcmp(act, "delall") == 0) {
+		return lib_count() ? NULL : "Память уже пуста";
+	}
 	if (strcmp(act, "upd") == 0) {
 		return self_new()[0] ? NULL : "Новой версии нет";
 	}
@@ -784,7 +792,8 @@ static void url_decode(char *s)
 static esp_err_t upload_post(httpd_req_t *r)
 {
 	static char buf[4096];
-	char q[420], name[380] = "", sv[4] = "";
+	static char q[420], name[380]; /* сервер работает в одной задаче, а стек нужен разбору архива */
+	char sv[4] = "";
 	const char *err = NULL;
 	size_t left = r->content_len;
 	int stalls = 0;
@@ -810,9 +819,7 @@ static esp_err_t upload_post(httpd_req_t *r)
 	op_status(-1, "⬆️ Загружаю %s…", name);
 	led_set(LED_DOWNLOAD);
 	core_touch(); /* прежний файл сейчас сотрётся */
-	if (fw_store_begin(left) != ESP_OK) {
-		err = "Файл не помещается, предел 2 МБ";
-	}
+	err = intake_begin(name, left, false);
 	while (!err && left > 0) {
 		int n = httpd_req_recv(r, buf, left > sizeof(buf) ? sizeof(buf) : left);
 
@@ -821,12 +828,13 @@ static esp_err_t upload_post(httpd_req_t *r)
 		}
 		if (n <= 0) {
 			err = "Связь оборвалась при загрузке";
-		} else if (fw_store_write(buf, n) != ESP_OK) {
-			err = "Ошибка записи во flash";
-		} else {
+		} else if ((err = intake_write(buf, n)) == NULL) {
 			left -= n;
 			stalls = 0;
 		}
+	}
+	if (intake_archive()) {
+		ESP_LOGI(TAG, "архив принят, запас стека %u", (unsigned)uxTaskGetStackHighWaterMark(NULL));
 	}
 	utf8_clean(name);
 	strlcpy(s_job.text, name, sizeof(s_job.text));

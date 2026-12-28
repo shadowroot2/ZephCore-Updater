@@ -1,5 +1,6 @@
 #include "dl.h"
 #include "fw_store.h"
+#include "intake.h"
 #include "nodes.h"
 
 #include "esp_crt_bundle.h"
@@ -7,7 +8,8 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
-static const char *dl_once(const char *url, uint32_t size)
+/* name - имя присланного файла, он идёт через intake; NULL - прямо в fw_store. *stop - повторять незачем. */
+static const char *dl_once(const char *url, uint32_t size, const char *name, bool again, bool *stop)
 {
 	static char buf[4096];
 	const char *err = NULL;
@@ -19,7 +21,13 @@ static const char *dl_once(const char *url, uint32_t size)
 		.buffer_size = 4096, .buffer_size_tx = 4096, .user_agent = "zephcore-updater",
 	};
 
-	if (fw_store_begin(size) != ESP_OK) {
+	if (name) {
+		err = intake_begin(name, size, again);
+		if (err) {
+			*stop = true;
+			return err;
+		}
+	} else if (fw_store_begin(size) != ESP_OK) {
 		return "Файл не помещается";
 	}
 	esp_http_client_handle_t c = esp_http_client_init(&cfg);
@@ -52,7 +60,9 @@ static const char *dl_once(const char *url, uint32_t size)
 		}
 		if (n < 0) {
 			err = "Связь оборвалась при скачивании";
-		} else if (fw_store_write(buf, n) != ESP_OK) {
+		} else if (name && (err = intake_write(buf, n)) != NULL) {
+			*stop = true;
+		} else if (!name && fw_store_write(buf, n) != ESP_OK) {
 			err = "Ошибка записи во flash";
 		} else {
 			got += n;
@@ -67,21 +77,26 @@ static const char *dl_once(const char *url, uint32_t size)
 	return err;
 }
 
-const char *dl_to_store(const char *url, uint32_t size)
+static const char *dl_retry(const char *url, uint32_t size, const char *name)
 {
 	const char *err = NULL;
+	bool stop = false;
 
-	if (size == 0 || size > fw_store_capacity()) {
-		return "Файл не помещается";
-	}
 	for (int k = 0; k < 3; k++) {
 		if (k) {
 			vTaskDelay(pdMS_TO_TICKS(2000));
 		}
-		err = dl_once(url, size);
-		if (!err && fw_store_complete()) {
-			return NULL;
+		err = dl_once(url, size, name, k > 0, &stop);
+		if (stop || (!err && (name ? intake_complete() : fw_store_complete()))) {
+			return err;
 		}
 	}
 	return err ? err : "Файл скачан не полностью";
 }
+
+const char *dl_to_store(const char *url, uint32_t size)
+{
+	return size == 0 || size > fw_store_capacity() ? "Файл не помещается" : dl_retry(url, size, NULL);
+}
+
+const char *dl_to_intake(const char *url, uint32_t size, const char *name) { return dl_retry(url, size, name); }

@@ -50,7 +50,7 @@ async function act(a,i,text){
 function pick(l){toLib=l===true;$('file').value='';$('file').click()}
 $('file').onchange=()=>{
   const f=$('file').files[0];if(!f)return;
-  if(f.size>S.cap)return err('Файл больше 2 МБ');
+  const zip=/\.zip$/i.test(f.name);if(f.size>(zip?20971520:S.cap))return err(zip?'Архив больше 20 МБ':'Файл больше 2 МБ');
   err('');up=0;draw();
   const x=new XMLHttpRequest();
   x.open('POST','/api/upload?name='+encodeURIComponent(f.name)+(toLib?'&save=1':''));
@@ -80,7 +80,9 @@ function library(a){
     if(relOpen&&S.rel){
       c.append(el('h3','',S.rel));
       S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label+at(f),()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
-  c.append(el('button','','📎 Загрузить свой файл',()=>pick(true)));a.append(c)}
+  c.append(el('button','','📎 Загрузить свой файл или архив',()=>pick(true)));
+  if(S.lib.length>1)c.append(el('button','dim','🗑 Удалить все',()=>{if(confirm('Удалить из памяти все прошивки: '+S.lib.length+'? Свои файлы и отмеченные ⭐ тоже. Журнал останется.'))act('delall')}));
+  a.append(c)}
 function when(t){return t?new Date((t+S.tz*60)*1000).toLocaleString('ru',{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',',''):'без даты'}
 function at(f){return f.at?' · '+when(f.at):''}
 /* Файлы для узла: из памяти и те из релиза, которых в памяти нет. Номера меняются, поэтому помним имя. */

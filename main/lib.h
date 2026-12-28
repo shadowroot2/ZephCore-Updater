@@ -24,9 +24,13 @@ void lib_summary(char *out, size_t len);
 
 /* Сохранить проверенный файл из fw_store. NULL при успехе. */
 const char *lib_save_current(void);
+/* То же без отчёта, для файлов из архива. *had - точно такой файл уже лежал. */
+const char *lib_save_quiet(bool *had);
 /* Достать файл в fw_store и проверить. NULL при успехе. */
 const char *lib_load(int i);
 const char *lib_delete(int i);
+/* Удалить все прошивки вместе с отметками ⭐. Журнал остаётся. */
+const char *lib_delete_all(void);
 /* Физически стереть прошивки, отметки и журнал. До перезагрузки память недоступна. */
 const char *lib_wipe(void);
 /* Поставить или снять отметку «для автопрошивки». */

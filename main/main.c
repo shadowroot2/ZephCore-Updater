@@ -12,6 +12,7 @@
 #include "chat.h"
 #include "display.h"
 #include "fw_store.h"
+#include "intake.h"
 #include "jrn.h"
 #include "led.h"
 #include "lib.h"
@@ -740,8 +741,8 @@ static void on_document(cJSON *doc)
 	cJSON *size = cJSON_GetObjectItem(doc, "file_size");
 
 	if (!name || !id || !cJSON_IsNumber(size) || size->valuedouble < 1 ||
-	    size->valuedouble > fw_store_capacity()) {
-		tg_send("Не могу принять этот файл (предел 2 МБ)", NULL);
+	    size->valuedouble > INTAKE_MAX) {
+		tg_send("Не могу принять этот файл: предел 2 МБ, а для архива с прошивками 20 МБ", NULL);
 		return;
 	}
 	core_touch();
@@ -749,7 +750,19 @@ static void on_document(cJSON *doc)
 	op_status(-1, "⬇️ Скачиваю %s…", name);
 
 	led_set(LED_DOWNLOAD);
-	file_ready(msg, name, tg_download(id, (uint32_t)size->valuedouble));
+	intake_begin(name, (uint32_t)size->valuedouble, false); /* Telegram может не отдать файл: прошлый архив забываем */
+	const char *err = tg_download(id, (uint32_t)size->valuedouble, name);
+
+	if (intake_archive()) { /* прошивки уже в памяти */
+		EXT_RAM_BSS_ATTR static char text[1536];
+
+		intake_done(err, text, sizeof(text));
+		cJSON *kb = row(NULL, "💾 К списку", 'F', 0);
+
+		show(msg, text, s_sel >= 0 ? row(kb, "⬅️ К узлу", 'p', s_sel) : kb);
+		return;
+	}
+	file_ready(msg, name, err);
 }
 
 /* ---------- Прошивки из релиза ---------- */
@@ -798,7 +811,7 @@ static void do_files(void)
 		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "",
 			      f->rel ? "📥 " : "", batch_src_date(i, d, false), f->name, (unsigned)(f->size / 1024));
 	}
-	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память».\n"
+	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память». Архив с прошивками (zoo.zip) сохраню сразу весь.\n"
 		 "⭐ этот файл зальёт кнопка " BOARD_BTN " на плате, один на каждую модель.\n"
 		 "📥 скачан из релиза: новая сборка заменит его сама.");
 	kb = row(kb, "📥 Сохранить весь релиз", 'A', 0);
@@ -882,7 +895,20 @@ static void do_delete_list(void)
 		snprintf(label, sizeof(label), "🗑 %s%s", batch_src_date(i, d, false), lib_get(i)->name);
 		kb = row(kb, label, 'X', i);
 	}
+	if (lib_count() > 1) {
+		kb = row(kb, "🗑 Удалить все", 'x', 0);
+	}
 	tg_send("Какую прошивку удалить из памяти?", row(kb, "Отмена", 'n', 0));
+}
+
+static void ask_delete_all(void)
+{
+	char text[160];
+
+	core_touch();
+	snprintf(text, sizeof(text), "Удалить из памяти все прошивки: %d?\n\nСвои файлы и отмеченные ⭐ тоже. Журнал останется.",
+		 lib_count());
+	show(s_cb_msg, text, row(row(NULL, "🗑 Да, удалить все", 'W', 0), "Отмена", 'n', 0));
 }
 
 static void do_star_list(void)
@@ -931,6 +957,15 @@ static bool on_lib_button(char act, int i)
 			err = lib_delete(i);
 			tg_send(err ? err : "🗑 Удалил", files_kb());
 		}
+		return true;
+	case 'x':
+		if (lib_count()) {
+			ask_delete_all();
+		}
+		return true;
+	case 'W':
+		err = lib_delete_all();
+		show(s_cb_msg, err ? err : "🗑 Удалил все прошивки из памяти", files_kb());
 		return true;
 	case 'l':
 		if (s_sel >= 0 && i >= 0 && i < lib_count()) {
