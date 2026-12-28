@@ -199,14 +199,8 @@ int batch_default(int node)
 	return stars == 1 ? star : fits > 1 || (!fits && other) ? BATCH_ASK : fit;
 }
 
-const char *batch_add(int node, int src)
+static const char *put(int node, int src)
 {
-	if (node < 0 || node >= nodes_count() || !node_usable(node_get(node))) {
-		return "Плата этого узла ещё неизвестна, выбери его заново";
-	}
-	if (!batch_src_ok(node, src)) {
-		return "Файл не подходит узлу";
-	}
 	for (int i = 0; i < s_n; i++) {
 		if (s_q[i].node == node) {
 			return "Узел указан дважды";
@@ -221,6 +215,20 @@ const char *batch_add(int node, int src)
 	snprintf(s_q[s_n].file, sizeof(s_q[s_n].file), "%s", batch_src_name(src));
 	s_n++;
 	return NULL;
+}
+
+const char *batch_add(int node, int src)
+{
+	if (node < 0 || node >= nodes_count() || !node_usable(node_get(node))) {
+		return "Плата этого узла ещё неизвестна, выбери его заново";
+	}
+	return batch_src_ok(node, src) ? put(node, src) : "Файл не подходит узлу";
+}
+
+const char *batch_add_blind(int node, int src)
+{
+	return node >= 0 && node < nodes_count() && node_get(node)->comp && src >= 0 && src < lib_count()
+		? put(node, src) : "Файл не подходит узлу";
 }
 
 const char *batch_parse(const char *s)

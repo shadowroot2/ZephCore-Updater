@@ -133,6 +133,14 @@ int main(void)
 	/* Компаньон в обычном режиме: сначала плата, потом файл, и только своя роль. */
 	reset();
 	dev[1].ble.dfu = false; dev[1].comp = true; dev[1].ble.name[0] = 0;
+	batch_clear(); /* плата неизвестна: обычной очереди нельзя, из архива можно, но только из памяти */
+	assert(batch_add(1, 0) && batch_add_blind(1, BATCH_REL) && batch_add_blind(9, 0) && batch_add_blind(0, 0) && !batch_count());
+	const int nl = nlib;
+
+	nlib = 1;
+	assert(!batch_add_blind(1, 0) && batch_add_blind(1, 0) && batch_count() == 1);
+	nlib = nl;
+	batch_clear();
 	L("rak4631-repeater-OTA-1.zip", 1, true);
 	assert(batch_default(1) == BATCH_LEARN && batch_parse("1:0") && !strcmp(batch_src_name(BATCH_LEARN), ""));
 	strcpy(dev[1].board, "RAK 4631");

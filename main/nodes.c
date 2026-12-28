@@ -642,12 +642,13 @@ static void on_progress(int pct)
 static const char *enter_ota(target_t *t, bool *touched)
 {
 	ble_dev_t dfu;
+	const bool known = t->board[0];
 
 	on_progress(NODE_OTA);
 	const char *err = ble_comp_start_ota(&t->ble, cfg()->ble_pin, t->board, &dfu, touched);
 
 	if (err) {
-		if (!*touched) {
+		if (!*touched && known) {
 			t->board[0] = 0; /* сборку могли сменить без нас: при выборе узла спросим плату снова */
 		}
 		return err;
@@ -681,7 +682,10 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 	char node[96] = "";
 	bool not_started = false, touched = false;
 
-	if (!node_usable(&t) || node_match(&t) == BOARD_MISMATCH) {
+	/* Плату компаньона ещё не спрашивали: её проверит ble_comp_start_ota() до перевода в OTA. */
+	const bool blind = !node_usable(&t) && t.comp && fw_store_get() && fw_store_get()->kind == FW_NRF_ZIP;
+
+	if (!blind && (!node_usable(&t) || node_match(&t) == BOARD_MISMATCH)) {
 		snprintf(out, len, "❌ Файл не подходит этому узлу");
 		op_result(false, out);
 		return false;

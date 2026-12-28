@@ -37,7 +37,7 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,arch=false,q={},log=null,logRev=null,logOpen=false;
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
@@ -91,7 +91,7 @@ function choices(x){
   if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label+at(S.relAll[f.k])})});
   return c}
 function queue(a,n){
-  const c=card(arch?'🚀 Прошить из архива':all?'🚀 Прошить все узлы':'📋 Прошить несколько узлов'),go=el('button','go');c.id='queue';
+  const c=card(all?'🚀 Прошить все узлы':'📋 Прошить несколько узлов'),go=el('button','go');
   c.append(el('p','mut','Залью по одному. При первой ошибке остановлюсь, остальные не трону. Загрузчик не сообщает роль узла: проверь, что файл ей соответствует.'));
   if(all&&n.some(x=>!x.ready))c.append(el('p','mut','📱 Среди компаньонов могут быть соседские: лишние сними.'));
   if(!S.local&&!S.rel)c.append(el('button','','📥 Добавить файлы релиза',()=>act('release')));
@@ -107,7 +107,7 @@ function queue(a,n){
       l.append(b,el('span','',x.dot+' '+x.name));d.append(l,el('small','','📱 Компаньон, плату узнаю после отметки'));c.append(d);return}
     const list=choices(x);
     /* Компаньоны работают, и среди них бывают соседские: без «Прошить все» отмечает их человек. */
-    if(!q[i]||!q[i].touched)q[i]={file:x.plan,on:!!x.plan&&(x.ready?!x.has:!!(q[i]&&q[i].want)&&!(all&&x.has)&&!(arch&&!x.arch)),want:q[i]&&q[i].want};
+    if(!q[i]||!q[i].touched)q[i]={file:x.plan,on:!!x.plan&&(x.ready?!x.has:!!(q[i]&&q[i].want)&&!(all&&x.has)),want:q[i]&&q[i].want};
     if(!list.some(f=>f.file===q[i].file)){q[i].file='';q[i].on=false}
     b.checked=q[i].on;b.disabled=!q[i].file;
     b.onchange=()=>{q[i].on=b.checked;q[i].touched=true;count()};
@@ -157,9 +157,7 @@ function draw(){
     const s=card(S.resWho==='tg'?'Итог работы из Telegram':S.resWho==='btn'?'Итог автопрошивки':'Итог');if(!S.resOk)s.className='bad';
     s.append(el('p','',S.res));
     const z=S.resArch?(S.nodes||[]).filter(x=>x.arch).length:0;
-    if(z)s.append(el('button','go','🚀 Прошить найденные узлы: '+z,()=>{
-      many=arch=true;all=false;sel=-1;q={};seen=S.resId;
-      S.nodes.forEach((x,i)=>{q[i]=x.usable?{file:x.plan,on:x.arch&&!!x.plan,touched:true}:{file:'',on:x.arch,want:x.arch}});draw();$('queue').scrollIntoView()}));
+    if(z)s.append(el('button','go','🚀 Прошить найденные узлы: '+z,()=>{seen=S.resId;act('arch')}));
     s.append(el('button','dim','Понятно',()=>{seen=S.resId;draw()}));a.append(s)}
   if(S.local){
     const s=card('🏕 Автономный режим');
@@ -182,8 +180,8 @@ function draw(){
   if(!n.length)s.append(el('p','mut',S.scan?'Никого не нашёл. Отправь узлу start ota и ищи снова.':'Отправь узлу start ota и нажми «Поиск устройств».'));
   else if(n.some(x=>!x.ready))s.append(el('p','mut','К компаньону подключусь по Bluetooth с PIN из настроек, телефон от него отключи. Репитеру сначала отправь start ota.'));
   if(!n.length)many=false;
-  if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;all=arch=false;sel=-1;q={};draw()}),
-    el('button','','🚀 Прошить все',()=>{many=all=true;arch=false;sel=-1;q={};n.forEach((x,i)=>{q[i]={file:'',on:true,want:true}});draw()}));
+  if(n.length>1&&!many)s.append(el('button','','📋 Прошить несколько',()=>{many=true;all=false;sel=-1;q={};draw()}),
+    el('button','','🚀 Прошить все',()=>{many=all=true;sel=-1;q={};n.forEach((x,i)=>{q[i]={file:'',on:true,want:true}});draw()}));
   if(S.own)s.append(el('button','','🔋 Узнать заряд и версию: '+S.own,()=>act('ask')));
   s.append(el('button',n.length?'':'go',n.length?'🔄 Искать снова':'🔍 Поиск устройств',()=>act('scan')));a.append(s);
   if(many)queue(a,n);

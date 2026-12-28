@@ -34,6 +34,8 @@ void batch_clear(void);
 int batch_count(void);
 /* NULL при успехе. */
 const char *batch_add(int node, int src);
+/* То же для компаньона, чья плата ещё неизвестна: файл из памяти, а плату проверит node_flash(). */
+const char *batch_add_blind(int node, int src);
 /* "0:3,2:101": узел и файл. NULL при успехе. */
 const char *batch_parse(const char *s);
 

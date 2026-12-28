@@ -102,7 +102,7 @@ typedef void (*node_progress_fn)(int pct);
 /* Строка перед ходом работы, когда узлов несколько. Пустая - убрать. */
 void node_set_prefix(const char *s);
 const char *node_prefix(void);
-/* Залить скачанный файл (компаньона сначала сам переведёт в OTA) / вывести из OTA. out - итог для человека. */
+/* Залить скачанный файл (компаньона сначала сам переведёт в OTA, а незнакомую плату проверит перед этим) / вывести из OTA. out - итог для человека. */
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
 /* Что не вышло после последней удачной заливки (часы, advert) или "". */
 const char *node_note(void);

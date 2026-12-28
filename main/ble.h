@@ -31,8 +31,9 @@ bool ble_comp_known(const ble_dev_t *dev);
 /* Подключиться к компаньону с PIN, как приложение, и спросить модель, версию и заряд. NULL при успехе. */
 const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out);
 /* Выполнить start ota и дождаться загрузчика этого же узла: он попадёт в dfu.
- * board - ожидаемая плата, с другой команду не отправим. *sent: узел мог уйти в OTA. */
-const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *board, ble_dev_t *dfu,
+ * board - ожидаемая плата, с другой команду не отправим. Пустая: сюда попадёт плата узла, а команду отправим,
+ * только если ей подходит скачанный файл. *sent: узел мог уйти в OTA. */
+const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, char board[41], ble_dev_t *dfu,
 			       bool *sent);
 /* Залить OTA-пакет nRF52. NULL при успехе. */
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress);

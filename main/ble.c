@@ -2,6 +2,7 @@
  * Протокол сверен с lib/sdk11/.../dfu_transport_ble.c и dfu_single_bank.c OTAFIX. */
 #include "ble.h"
 #include "fw_store.h"
+#include "nodes.h"
 
 #include <string.h>
 #include <time.h>
@@ -996,7 +997,21 @@ static const char *wait_dfu(const ble_dev_t *dev, ble_dev_t *dfu)
 	       "среди ждущих прошивку";
 }
 
-const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *board, ble_dev_t *dfu,
+/* Плату узла узнали только сейчас: годится ли ей скачанный файл. */
+static const char *check_board(const char *board)
+{
+	static char err[160];
+	const char *file = fw_store_get()->name;
+
+	if (fw_name_fits_board(file, board) && (strcmp(board, FW_MAMA) == 0) == (strstr(file, "-mama") != NULL)) {
+		return NULL;
+	}
+	snprintf(err, sizeof(err), "Плата узла %.40s, этот файл ей не подходит", board[0] ? board : "неизвестна");
+	utf8_clean(err);
+	return err;
+}
+
+const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, char board[41], ble_dev_t *dfu,
 			       bool *sent)
 {
 	static const char CMD[] = "\x42start ota"; /* CMD_RUN_CLI и строка */
@@ -1009,7 +1024,12 @@ const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, const char *b
 	if (!err) {
 		err = query(&info);
 	}
-	if (!err && strcmp(info.board, board) != 0) {
+	if (!err && !board[0]) {
+		err = check_board(info.board);
+		if (fw_nrf_board(info.board)) {
+			memcpy(board, info.board, sizeof(info.board));
+		}
+	} else if (!err && strcmp(info.board, board) != 0) {
 		err = "Узел сообщил другую модель платы, найди его заново";
 	}
 	if (!err) {

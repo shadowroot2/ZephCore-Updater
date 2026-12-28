@@ -198,16 +198,22 @@ int intake_plan(int node)
 		return from_archive(batch_src_name(src)) && !installed(node, src) ? src : BATCH_NONE;
 	}
 	const jrn_t *j = src == BATCH_LEARN ? past(node) : NULL;
+	int best = BATCH_NONE;
 
 	for (int k = 0; k < lib_count(); k++) {
 		const char *f = lib_get(k)->name;
 
-		if (from_archive(f) && (src == BATCH_ASK ? batch_src_ok(node, k)
-						       : j && fw_same_line(j->file, f) && !installed(node, k))) {
+		if (!from_archive(f)) {
+			continue;
+		}
+		if (src == BATCH_ASK && batch_src_ok(node, k)) {
 			return src;
 		}
+		if (j && fw_same_line(j->file, f) && (best < 0 || batch_src_time(k) > batch_src_time(best))) {
+			best = k;
+		}
 	}
-	return BATCH_NONE;
+	return best >= 0 && !installed(node, best) ? best : BATCH_NONE;
 }
 
 int intake_plans(void)
@@ -215,9 +221,23 @@ int intake_plans(void)
 	int n = 0;
 
 	for (int i = 0; s_in_n && i < nodes_count(); i++) {
-		n += intake_plan(i) != BATCH_NONE;
+		n += intake_plan(i) >= 0;
 	}
 	return n;
+}
+
+const char *intake_queue(void)
+{
+	batch_clear();
+	for (int i = 0; s_in_n && i < nodes_count(); i++) {
+		const int src = intake_plan(i);
+		const char *err = src < 0 ? NULL : node_usable(node_get(i)) ? batch_add(i, src) : batch_add_blind(i, src);
+
+		if (err) {
+			return err;
+		}
+	}
+	return batch_count() ? NULL : "Прошивать из архива больше некого";
 }
 
 uint32_t intake_res_id(void) { return s_res_id; }
@@ -226,6 +246,7 @@ uint32_t intake_res_id(void) { return s_res_id; }
 static void offer(char *out, size_t len)
 {
 	char name[64], info[128];
+	bool ask = false, first = true;
 
 	if (intake_plans()) {
 		note(out, len, "\n\n🚀 Можно сразу прошить:");
@@ -233,13 +254,20 @@ static void offer(char *out, size_t len)
 	for (int i = 0; i < nodes_count(); i++) {
 		const int src = intake_plan(i);
 
-		if (src != BATCH_NONE) {
+		ask |= src == BATCH_ASK;
+		if (src >= 0) {
 			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
-			note(out, len, "\n• %s%s", name, src == BATCH_ASK ? ": выбери файл" : src == BATCH_LEARN ? ": сначала подключусь" : "");
+			note(out, len, "\n• %s\n     📦 %s", name, batch_src_name(src));
 		}
 	}
-	bool first = true;
-
+	for (int i = 0; ask && i < nodes_count(); i++) {
+		if (intake_plan(i) == BATCH_ASK) {
+			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+			note(out, len, "%s%s", first ? "\n\n❓ Подходит несколько прошивок, выбери узел в списке: " : ", ", name);
+			first = false;
+		}
+	}
+	first = true;
 	for (int i = 0; s_in_n && i < nodes_count(); i++) {
 		if (unknown(i)) {
 			node_describe(node_get(i), name, sizeof(name), info, sizeof(info));

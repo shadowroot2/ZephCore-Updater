@@ -202,7 +202,7 @@ static void job_task(void *arg)
 		report("🔍 Автопрошивка: ищу узел…");
 		lib_auto(on_progress, on_lib, out, sizeof(out));
 		keep = true;
-	} else if (strcmp(s_job.act, "batch") == 0) {
+	} else if (strcmp(s_job.act, "batch") == 0 || strcmp(s_job.act, "arch") == 0) {
 		batch_run(on_progress, on_lib, out, sizeof(out));
 		keep = true;
 	} else if (strcmp(s_job.act, "learn") == 0) {
@@ -454,7 +454,7 @@ static cJSON *node_json(int i)
 	cJSON_AddStringToObject(o, "name", name);
 	cJSON_AddStringToObject(o, "info", info);
 	cJSON_AddBoolToObject(o, "ready", node_ready(t));
-	cJSON_AddBoolToObject(o, "arch", intake_plan(i) != BATCH_NONE); /* пригодится файл из присланного архива */
+	cJSON_AddBoolToObject(o, "arch", intake_plan(i) >= 0); /* пригодится файл из присланного архива */
 	cJSON_AddBoolToObject(o, "usable", node_usable(t)); /* иначе сначала узнать плату */
 	cJSON_AddBoolToObject(o, "wifi", t->wifi);
 	if (fw && fw->kind != FW_SELF) {
@@ -715,6 +715,9 @@ static const char *check_job(const char *act, int i, const char *text)
 	}
 	if (strcmp(act, "batch") == 0) {
 		return batch_parse(text);
+	}
+	if (strcmp(act, "arch") == 0) {
+		return intake_queue();
 	}
 	if (strcmp(act, "ask") == 0) {
 		return nodes_own() ? NULL : "Своих компаньонов рядом нет";
