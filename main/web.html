@@ -37,7 +37,7 @@ progress{width:100%;height:12px;accent-color:var(--acc)}
 </main>
 <script>
 const $=i=>document.getElementById(i);
-let zoneList=null,S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
+let S=null,sel=-1,scan=null,seen=null,up=null,sending=false,toLib=false,relOpen=false,drawn='',lost=0,gone='',many=false,all=false,q={},log=null,logRev=null,logOpen=false;
 function el(t,c,text,click){const e=document.createElement(t);if(c)e.className=c;if(text!=null)e.textContent=text;if(click)e.onclick=click;return e}
 function err(t){$('err').textContent=t||''}
 async function post(u,b){const r=await fetch(u,{method:'POST',body:JSON.stringify(b)});return r.json()}
@@ -82,14 +82,6 @@ function library(a){
       S.relAll.forEach((f,k)=>{const b=el('button','dim',(f.have?'✅ ':'💾 ')+f.label+at(f),()=>act('saverel',k));b.title=f.file;b.disabled=f.have;c.append(b)})}}
   c.append(el('button','','📎 Загрузить свой файл',()=>pick(true)));a.append(c)}
 function when(t){return t?new Date((t+S.tz*60)*1000).toLocaleString('ru',{timeZone:'UTC',day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'}).replace(',',''):'без даты'}
-async function loadZones(){
-  zoneList=[];try{const d=await(await fetch('/api/zones')).json();if(Array.isArray(d))zoneList=d}catch(e){}
-  if(zoneList.length)draw();else zoneList=null}
-function zones(){
-  const p=el('p','mut','🕐 Часовой пояс'),s=el('select');s.setAttribute('aria-label','Часовой пояс');
-  if(!zoneList)loadZones();
-  const l=zoneList||[];if(!l.includes(S.zone))s.append(new Option(S.zone,S.zone));
-  l.forEach(z=>s.append(new Option(z,z)));s.value=S.zone;s.onchange=()=>act('tz',0,s.value.split(' ')[0]);p.append(s);return p}
 function at(f){return f.at?' · '+when(f.at):''}
 /* Файлы для узла: из памяти и те из релиза, которых в памяти нет. Номера меняются, поэтому помним имя. */
 function choices(x){
@@ -156,7 +148,7 @@ function draw(){
   if(!S.batch){$('stop').disabled=false;$('stop').textContent='⏹ Остановить после этого узла'}
   $('stop').hidden=!(S.busy&&S.batch);
   if($('upt'))$('upt').textContent=upt(); /* время идёт, а остальное ради него не перерисовываем */
-  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.led,S.zone,zoneList&&zoneList.length,S.resId,seen,sel,busy,sending]);
+  const key=JSON.stringify([many,all,S.log,S.logRev,logOpen,log,S.gen,S.scan,S.nodes,S.fw,S.rel,S.lib,S.relAll,S.libSum,relOpen,S.upd,S.checked,S.local,S.led,S.tz,S.resId,seen,sel,busy,sending]);
   if(key===drawn)return;drawn=key;
   const a=$('app');a.textContent='';a.inert=busy||sending;a.style.opacity=busy?.5:1;
   if(!busy&&S.res&&S.resId!==seen){
@@ -214,7 +206,7 @@ function draw(){
     a.append(c)}
   library(a);journal(a);
   const w=card('🔧 Настройка');
-  w.append(zones(),el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),
+  w.append(el('p','mut','WiFi, Telegram-бот, ИИ-помощник и пароли. Обновлятор уйдёт из этой сети, поэтому будь рядом с платой: '+S.sign+', подключись к сети ZephCore-Updater-Config с паролем сетей платы, сначала это zephcore.'),
     el('button','','⚙️ Открыть настройку',()=>{if(confirm('Открыть настройку? Прежние данные останутся. Если ничего не менять, обновлятор вернётся через 10 минут.'))act('setup')}),
     el('button','dim','🗑 Стереть и открыть',()=>{if(confirm('Стереть WiFi, токен, Telegram ID, пароли и ключ Gemini? Без новой настройки рядом с платой обновлятор не вернётся. Прошивки в памяти и подписи узлов останутся.'))act('wipe')}),
     el('button','dim','🧹 Стереть всё',()=>{if(confirm('Стереть ВСЁ: настройки, пароли, ключ Gemini, прошивки в памяти, журнал и подписи узлов? Вернуть их будет нельзя. Плата будет ждать новую настройку рядом с собой.'))act('wipeall')}));a.append(w);

@@ -303,18 +303,6 @@ esp_err_t cfg_set_zone(int i)
 	return save_zone(&c);
 }
 
-esp_err_t cfg_set_tz(int min)
-{
-	cfg_t c = s_cfg;
-
-	if (min < TZ_MIN || min > TZ_MAX) {
-		return ESP_ERR_INVALID_ARG;
-	}
-	c.tz = min;
-	c.zone[0] = 0;
-	return save_zone(&c);
-}
-
 esp_err_t cfg_erase(void)
 {
 	nvs_handle_t h;

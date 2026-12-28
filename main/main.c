@@ -1,5 +1,4 @@
 /* ZephCore Updater: принимает прошивку в Telegram и заливает её в выбранный узел. */
-#include <ctype.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1159,64 +1158,6 @@ static void show_led(void)
 }
 #endif
 
-static void show_tz(int msg)
-{
-	const time_t now = time(NULL), local = now + cfg()->tz * 60;
-	char zone[40], text[256], at[32] = "ещё не знаю";
-	struct tm d;
-
-	if (now > 1700000000 && gmtime_r(&local, &d)) {
-		strftime(at, sizeof(at), "%d.%m.%y %H:%M", &d);
-	}
-	cfg_zone_label(-1, zone, sizeof(zone));
-	snprintf(text, sizeof(text), "🕐 Часовой пояс: %s\nСейчас: %s\n\nВыбери из списка или напиши числом: /tz +5:30", zone, at);
-	core_touch();
-	cJSON *kb = cJSON_CreateArray(), *line = NULL;
-
-	for (int i = 0; i < cfg_zone_count(); i++) { /* по два в ряд, иначе список слишком длинный */
-		cfg_zone_label(i, zone, sizeof(zone));
-		if (i % 2 == 0) {
-			row(kb, zone, 'U', i);
-			line = cJSON_GetArrayItem(kb, i / 2);
-		} else {
-			cJSON *one = row(NULL, zone, 'U', i), *r = cJSON_DetachItemFromArray(one, 0);
-
-			cJSON_AddItemToArray(line, cJSON_DetachItemFromArray(r, 0));
-			cJSON_Delete(r);
-			cJSON_Delete(one);
-		}
-	}
-	show(msg, text, kb);
-}
-
-/* "+5", "-3:30", "Asia/Omsk" */
-static void set_tz(const char *t)
-{
-	int h = 0, m = 0, end = 0;
-
-	t += strspn(t, " ");
-	if (!t[0]) {
-		show_tz(0);
-		return;
-	}
-	if (cfg_zone_find(t) >= 0) {
-		cfg_set_zone(cfg_zone_find(t));
-		show_tz(0);
-		return;
-	}
-	const bool neg = t[0] == '-';
-
-	t += t[0] == '-' || t[0] == '+';
-	bool ok = isdigit((unsigned char)t[0]) && sscanf(t, "%2d%n:%2d%n", &h, &end, &m, &end) >= 1 &&
-		  t[end + strspn(t + end, " ")] == 0 && m >= 0 && m < 60;
-
-	if (!ok || cfg_set_tz((neg ? -1 : 1) * (h * 60 + m)) != ESP_OK) {
-		tg_send("❌ Не понял пояс. Напиши от -12 до +14, например /tz +5, или выбери из списка: /tz", NULL);
-		return;
-	}
-	show_tz(0);
-}
-
 static void on_text(const char *t)
 {
 	char text[2560];
@@ -1235,8 +1176,6 @@ static void on_text(const char *t)
 	} else if (strcmp(t, "/led") == 0) {
 		show_led();
 #endif
-	} else if (strcmp(t, "/tz") == 0 || strncmp(t, "/tz ", 4) == 0) {
-		set_tz(t + 3);
 	} else if (strcmp(t, "/reboot") == 0) {
 		ask_reboot();
 #if CONFIG_ZU_BOARD_STICKS3
@@ -1274,7 +1213,6 @@ static void on_text(const char *t)
 #if !CONFIG_ZU_BOARD_STICKS3
 			 "💡 Светодиод: /led\n"
 #endif
-			 "🕐 Часовой пояс: /tz\n"
 			 "🔄 Перезагрузить: /reboot\n"
 #if CONFIG_ZU_BOARD_STICKS3
 			 "⏻ Выключить: /poweroff\n"
@@ -1350,11 +1288,6 @@ static void on_callback(cJSON *cb)
 		}
 		show_led();
 #endif
-	} else if (act == 'U') {
-		if (cfg_set_zone(i) != ESP_OK) {
-			tg_send("❌ Не сохранилось", NULL);
-		}
-		show_tz(s_cb_msg);
 	} else if (act == 'u') {
 		do_self_update();
 	} else if (act == 'o' || act == 'e') {
@@ -1489,7 +1422,6 @@ static void set_commands(void)
 #if !CONFIG_ZU_BOARD_STICKS3
 		{ "led", "💡 Светодиод: включить или выключить" },
 #endif
-		{ "tz", "🕐 Часовой пояс" },
 		{ "update", "⬆️ Обновить сам обновлятор" },
 		{ "setup", "🔧 Сменить WiFi, бота или пароль" },
 		{ "reboot", "🔄 Перезагрузить обновлятор" },
