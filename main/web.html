@@ -22,6 +22,7 @@ input:focus-visible,button:focus-visible{outline:3px solid var(--acc);outline-of
 .file{display:flex;gap:8px;align-items:center;padding:10px 12px;margin-top:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px}.file+p{margin-top:12px}.file span{flex:1;min-width:0;overflow-wrap:anywhere}.file small{display:block}.file button{width:auto;margin:0;flex:none}
 .q{border-top:1px solid var(--line);padding:10px 0}.q label{display:flex;gap:10px;align-items:center;font-weight:600}.q input{width:22px;height:22px;margin:0;flex:none}.q small{display:block}
 select{width:100%;padding:10px;margin-top:8px;font:inherit;color:inherit;background:var(--bg);border:1px solid var(--line);border-radius:8px}
+button.danger{color:var(--err);border-color:var(--err)}button.go.danger{background:var(--err);color:var(--card)}.file.danger{border-color:var(--err)}.file.danger b,.danger small{color:var(--err)}
 .idle{padding:6px 0;margin:0}.idle small{display:block;padding-left:1.7em}
 progress{width:100%;height:12px;accent-color:var(--acc)}
 #err{color:var(--err);font-weight:600}
@@ -70,10 +71,10 @@ function library(a){
   c.append(el('p','mut',S.libSum));
   if(S.lib.length)c.append(el('p','mut','⭐ этот файл зальёт кнопка '+S.btn+' на плате, один на каждую модель.'+(S.lib.some(f=>f.fromRel)?'\n📥 из релиза: новая сборка заменит этот файл сама.':'')));
   S.lib.forEach((f,i)=>{
-    const d=el('div','file'),n=el('span');n.append(el('b','',f.file),el('small','',when(f.at)+' · '+mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
+    const d=el('div',f.boot?'file danger':'file'),n=el('span');n.append(el('b','',(f.boot?'⚠️ ':'')+f.file),el('small','',(f.boot?'Загрузчик · ':'')+when(f.at)+' · '+mb(f.size)+(f.fromRel?' · 📥 из релиза':'')));
     const b=el('button','dim','🗑',()=>{if(confirm('Удалить '+f.file+' из памяти?'))act('del',i)});b.setAttribute('aria-label','Удалить '+f.file);
     const z=el('button','dim',f.star?'⭐':'☆',()=>act('star',i));z.setAttribute('aria-label','Для автопрошивки: '+f.file);z.setAttribute('aria-pressed',f.star);
-    d.append(n,z,b);c.append(d)});
+    d.append(n);if(!f.boot)d.append(z);d.append(b);c.append(d)});
   if(!S.local){
     c.append(el('button','','📥 Сохранить весь релиз',()=>act('saveall')));
     c.append(el('button','','📥 Выбрать из релиза',()=>{relOpen=!relOpen||!S.rel;if(relOpen&&!S.rel)act('release');else draw()}));
@@ -87,7 +88,7 @@ function when(t){return t?new Date((t+S.tz*60)*1000).toLocaleString('ru',{timeZo
 function at(f){return f.at?' · '+when(f.at):''}
 /* Файлы для узла: из памяти и те из релиза, которых в памяти нет. Номера меняются, поэтому помним имя. */
 function choices(x){
-  const c=x.lib.map(k=>({src:k,file:S.lib[k].file,label:'💾 '+S.lib[k].file+at(S.lib[k])}));
+  const c=x.lib.filter(k=>!S.lib[k].boot).map(k=>({src:k,file:S.lib[k].file,label:'💾 '+S.lib[k].file+at(S.lib[k])}));
   if(!S.local)x.rel.forEach(f=>{if(!(S.libOk&&S.relAll[f.k].have))c.push({src:100+f.k,file:f.file,label:'📥 '+f.label+at(S.relAll[f.k])})});
   return c}
 function queue(a,n){
@@ -193,12 +194,16 @@ function draw(){
     const c=card('Прошивка для '+x.name);
     if(S.fw&&!S.self){
       if(x.fit===1)c.append(el('p','','⛔ '+S.fw+'\nне подходит этому узлу.'));
+      else if(S.boot)c.append(el('p','','⚠️ Это загрузчик: '+S.fw+'\n'+x.note+'.'),
+        el('button','go danger','⚠️ Сменить загрузчик в '+x.name,()=>{
+          if(confirm('⚠️ Это загрузчик, а не прошивка.\n\n'+S.fw+'\n\n'+x.note+'. Продолжить?')&&
+            confirm('⚠️ ВНИМАНИЕ: точно сменить загрузчик в '+x.name+'?\n\nЕсли узел в это время останется без питания, он может больше не включиться, и оживить его выйдет только по проводу. Проверь, что он заряжен и рядом, и не трогай его до конца.'))act('flash',sel,'boot')}));
       else c.append(el('p','','✅ Файл проверен: '+S.fw+(x.fit===2?'\n⚠️ Загрузчик незнакомый, плату проверить не могу.':x.wifi?'\nПлату проверю после подключения, перед заливкой.':!x.ready?'\nПодключусь к узлу и сам отправлю start ota.':'')),
         el('button','go','Залить в '+x.name,()=>{if(confirm('Залить '+S.fw+' в '+x.name+'?'))act('flash',sel)}));
       if(S.libOk&&!S.saved)c.append(el('button','dim','💾 Сохранить файл в память',()=>act('save')))}
     if(x.lib.length){
       c.append(el('h3','','💾 Из памяти'));
-      x.lib.forEach(k=>c.append(el('button','dim',S.lib[k].file+at(S.lib[k]),()=>act('load',k))))}
+      x.lib.forEach(k=>c.append(el('button',S.lib[k].boot?'dim danger':'dim',(S.lib[k].boot?'⚠️ Загрузчик: ':'')+S.lib[k].file+at(S.lib[k]),()=>act('load',k))))}
     if(S.local)c.append(el('p','mut','Интернета нет: релиз недоступен. Возьми прошивку из памяти или выбери файл с телефона.'));
     else if(S.rel){
       c.append(el('h3','','📥 '+S.rel));

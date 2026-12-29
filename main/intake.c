@@ -45,7 +45,7 @@ static void note(char *buf, size_t size, const char *fmt, ...)
 
 static bool on_open(const char *name, uint32_t size)
 {
-	if (!fw_name_supported(name) || strlen(name) >= sizeof(s_file)) {
+	if ((!fw_name_supported(name) && !fw_boot_dfu(name)) || strlen(name) >= sizeof(s_file)) {
 		s_other++;
 		return false;
 	}
@@ -206,7 +206,7 @@ int intake_plan(int node)
 		if (!from_archive(f)) {
 			continue;
 		}
-		if (src == BATCH_ASK && batch_src_ok(node, k)) {
+		if (src == BATCH_ASK && batch_src_ok(node, k) && !fw_boot_dfu(f)) {
 			return src;
 		}
 		if (j && fw_same_line(j->file, f) && (best < 0 || batch_src_time(k) > batch_src_time(best))) {

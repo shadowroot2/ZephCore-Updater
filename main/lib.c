@@ -158,6 +158,16 @@ bool lib_has(const char *name, uint32_t size)
 	return false;
 }
 
+int lib_find(const char *name)
+{
+	for (int i = 0; i < s_n; i++) {
+		if (strcmp(s_files[i].name, name) == 0) {
+			return i;
+		}
+	}
+	return -1;
+}
+
 void lib_summary(char *out, size_t len)
 {
 	unsigned mb10 = s_free / (1024 * 1024 / 10);
@@ -448,6 +458,10 @@ const char *lib_wipe(void)
 
 const char *lib_star(int i)
 {
+	if (fw_boot_dfu(s_files[i].name)) {
+		op_result(false, "❌ Загрузчик сам не заливаю, только по твоему выбору");
+		return "Загрузчик сам не заливаю, только по твоему выбору";
+	}
 	const bool on = !s_files[i].star;
 	const size_t n = strcspn(s_files[i].name, "-") + 1; /* имя платы вместе с дефисом */
 	char res[160];
@@ -475,7 +489,7 @@ static int auto_file(const target_t *t)
 	int fit = -1, fits = 0, star = -1, stars = 0;
 
 	for (int i = 0; i < s_n; i++) {
-		if (!node_fits_name(t, s_files[i].name)) {
+		if (!node_fits_name(t, s_files[i].name) || fw_boot_dfu(s_files[i].name)) {
 			continue;
 		}
 		fit = i;

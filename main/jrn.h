@@ -24,8 +24,10 @@ void jrn_add(const uint8_t mac[6], uint8_t who, const char *node, const char *fi
 int jrn_count(void);
 const jrn_t *jrn_get(int i); /* 0 - самая новая запись */
 uint32_t jrn_rev(void);      /* меняется с каждой записью */
-/* Последняя запись об узле или NULL. */
+/* Последняя запись о прошивке узла или NULL. Загрузчики не считаем: по записи подбираем прошивку. */
 const jrn_t *jrn_last(const uint8_t mac[6]);
+/* После последней прошивки узлу меняли загрузчик, а прошивку ещё не вернули: её в узле нет. */
+bool jrn_erased(const target_t *t);
 /* То же для узла рядом. Загрузчик обычно прибавляет к MAC единицу, но не всякий: ищем по обоим адресам. */
 const jrn_t *jrn_node(const target_t *t);
 /* Эта запись - последняя для своего узла. */

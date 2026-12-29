@@ -19,6 +19,7 @@ bool lib_ok(void); /* раздел есть и открылся */
 int lib_count(void);
 const lib_file_t *lib_get(int i);
 bool lib_has(const char *name, uint32_t size);
+int lib_find(const char *name); /* -1 - нет */
 /* "Прошивок: 8, свободно 4,6 МБ" */
 void lib_summary(char *out, size_t len);
 

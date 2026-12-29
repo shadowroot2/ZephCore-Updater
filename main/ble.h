@@ -35,8 +35,13 @@ const char *ble_comp_info(const ble_dev_t *dev, uint32_t pin, ble_comp_t *out);
  * только если ей подходит скачанный файл. *sent: узел мог уйти в OTA. */
 const char *ble_comp_start_ota(const ble_dev_t *dev, uint32_t pin, char board[41], ble_dev_t *dfu,
 			       bool *sent);
-/* Залить OTA-пакет nRF52. NULL при успехе. */
+/* Залить OTA-пакет nRF52: прошивку или загрузчик. NULL при успехе. */
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress);
+/* Последний ble_dfu_flash() успел стереть прежнюю прошивку узла. */
+bool ble_dfu_erased(void);
+/* После заливки загрузчика: узел сам меняет его и возвращается в OTA. Дождаться и прочитать новую версию, она
+ * будет в ble_dfu_bootloader(). back - узел с его новым адресом и именем. */
+const char *ble_dfu_wait_boot(const ble_dev_t *dev, ble_dev_t *back);
 /* Вывести загрузчик из DFU без прошивки: запустится старое приложение. */
 const char *ble_dfu_leave(const ble_dev_t *dev);
 /* Подождать запуска и проверить: true, если узел снова (или всё ещё) в загрузчике.

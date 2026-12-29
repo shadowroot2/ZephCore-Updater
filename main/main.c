@@ -76,6 +76,15 @@ static cJSON *row(cJSON *kb, const char *text, char act, int idx)
 	return kb;
 }
 
+/* Последняя кнопка опасная: Telegram покажет её красной. */
+static cJSON *danger(cJSON *kb)
+{
+	cJSON *r = cJSON_GetArrayItem(kb, cJSON_GetArraySize(kb) - 1);
+
+	cJSON_AddStringToObject(cJSON_GetArrayItem(r, 0), "style", "danger");
+	return kb;
+}
+
 static cJSON *link_row(cJSON *kb, const char *text, const char *url)
 {
 	cJSON *r = cJSON_CreateArray(), *b = cJSON_CreateObject();
@@ -225,11 +234,17 @@ static void ask_flash(int msg)
 	const target_t *t = node_get(s_sel);
 	const fw_info_t *fw = fw_store_get();
 	board_match_t m = node_match(t);
-	char name[64], info[128], text[640];
+	char name[64], info[128], text[960];
 	cJSON *kb = NULL;
 
 	node_describe(t, name, sizeof(name), info, sizeof(info));
-	if (fw && m != BOARD_MISMATCH) {
+	if (fw && fw->kind == FW_NRF_BOOT && m == BOARD_MATCH) {
+		int n = snprintf(text, sizeof(text), "⚠️ Это загрузчик, а не прошивка. Сменить его в узле?\n\n📦 %s\n\n%s %s\n     %s\n\n",
+				 fw->name, node_dot(t), name, info);
+
+		node_boot_note(s_sel, text + n, sizeof(text) - n);
+		kb = danger(row(kb, "⚠️ Сменить загрузчик", 'y', s_sel));
+	} else if (fw && m != BOARD_MISMATCH) {
 		snprintf(text, sizeof(text), "✅ Файл проверен. Залить?\n\n📦 %s\n\n%s %s\n     %s%s",
 			 fw->name, node_dot(t), name, info,
 			 m == BOARD_UNKNOWN ? "\n\n⚠️ Имя загрузчика незнакомое, плату проверить "
@@ -274,8 +289,13 @@ static void do_pick(int i)
 	node_describe(t, name, sizeof(name), info, sizeof(info));
 	snprintf(text, sizeof(text), "%s %s\n     %s\n\nОткуда взять прошивку?", node_dot(t), name, info);
 	if (fw && fw->kind != FW_SELF && node_match(t) != BOARD_MISMATCH) {
-		snprintf(label, sizeof(label), "📦 Уже скачан: %s", fw->name);
+		const bool boot = fw->kind == FW_NRF_BOOT;
+
+		snprintf(label, sizeof(label), "%s Уже скачан: %s", boot ? "⚠️" : "📦", fw->name);
 		kb = row(kb, label, 'c', i);
+		if (boot) {
+			danger(kb);
+		}
 	}
 	for (int k = 0; k < lib_count(); k++) {
 		if (node_fits_name(t, lib_get(k)->name)) {
@@ -304,8 +324,13 @@ static void do_from_lib(int i)
 	node_describe(t, name, sizeof(name), info, sizeof(info));
 	for (int k = 0; k < lib_count(); k++) {
 		if (node_fits_name(t, lib_get(k)->name)) {
-			snprintf(label, sizeof(label), "%s%s", batch_src_date(k, d, false), lib_get(k)->name);
+			const bool boot = fw_boot_dfu(lib_get(k)->name);
+
+			snprintf(label, sizeof(label), "%s%s%s", boot ? "⚠️ " : "", batch_src_date(k, d, false), lib_get(k)->name);
 			kb = row(kb, label, 'l', k);
+			if (boot) {
+				danger(kb);
+			}
 		}
 	}
 	kb = row(kb, "⬅️ Назад", 'p', i);
@@ -324,7 +349,7 @@ static void ask_file(int i)
 	core_touch();
 	node_describe(t, name, sizeof(name), info, sizeof(info));
 	snprintf(text, sizeof(text), "📎 Жду файл для узла %s\n\nНужен %s", name,
-		 t->wifi ? "…-update.bin" : "…-OTA-….zip");
+		 t->wifi ? "…-update.bin" : "…-OTA-….zip или загрузчик …_bootloader-….zip");
 	tg_send(text, row(row(NULL, "⬅️ Назад", 'p', i), "Отмена", 'n', 0));
 }
 
@@ -375,7 +400,7 @@ static void do_release(int i)
 
 static void on_progress(int pct)
 {
-	char text[256];
+	char text[640];
 
 	if (!s_progress_msg) {
 		return;
@@ -427,12 +452,26 @@ static void send_outbox(bool back)
 	op_end();
 }
 
-static void do_flash(int i)
+/* sure - замену загрузчика подтвердили второй раз. */
+static void do_flash(int i, bool sure)
 {
-	char text[768];
+	EXT_RAM_BSS_ATTR static char text[1536];
+	const fw_info_t *fw = fw_store_get();
 
 	if (node_match(node_get(i)) == BOARD_MISMATCH) {
 		tg_send("Файл не подходит этому узлу", NULL);
+		return;
+	}
+	if (fw->kind == FW_NRF_BOOT && !sure) {
+		char name[64], info[128];
+
+		s_sel = i;
+		core_touch();
+		node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
+		snprintf(text, sizeof(text), "⚠️⚠️ ВНИМАНИЕ: точно сменить загрузчик в %s?\n\n"
+			 "Если узел в это время останется без питания, он может больше не включиться, и оживить его выйдет только "
+			 "по проводу.\n\nПроверь, что он заряжен и рядом, и не трогай его до конца.", name);
+		show(s_cb_msg, text, row(danger(row(NULL, "⚠️ Да, я уверен", 'G', i)), "Отмена", 'n', 0));
 		return;
 	}
 	core_touch(); /* второе нажатие той же кнопки не сработает */
@@ -560,7 +599,7 @@ static void show_queue_files(int i)
 
 	node_describe(node_get(i), name, sizeof(name), info, sizeof(info));
 	for (int k = 0; k < lib_count(); k++) {
-		if (batch_src_ok(i, k)) {
+		if (batch_src_ok(i, k) && !fw_boot_dfu(lib_get(k)->name)) { /* загрузчики - только по одному */
 			snprintf(label, sizeof(label), "💾 %s%s", batch_src_date(k, d, false), lib_get(k)->name);
 			kb = row(kb, label, 'J', i * 1000 + k);
 		}
@@ -724,7 +763,8 @@ static void file_checked(int msg, const char *err)
 		return;
 	}
 	snprintf(text, sizeof(text),
-		 "✅ Файл проверен: %s\nПлата: %s, %u КБ\n\nТеперь нажми «Поиск устройств» и выбери узел. Репитеру сначала отправь start ota.",
+		 "%s: %s\nПлата: %s, %u КБ\n\nТеперь нажми «Поиск устройств» и выбери узел. Репитеру сначала отправь start ota.",
+		 fw->kind == FW_NRF_BOOT ? "⚠️ Это загрузчик, файл проверен" : "✅ Файл проверен",
 		 fw->name, fw->board, (unsigned)(fw->img_size / 1024));
 	cJSON *kb = row(NULL, "🔍 Поиск устройств", 's', 0);
 
@@ -821,12 +861,14 @@ static void do_files(void)
 			n += snprintf(text + n, sizeof(text) - n, "…и ещё %d\n", lib_count() - i);
 			break;
 		}
-		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s%s, %u КБ\n", i + 1, f->star ? "⭐ " : "",
+		n += snprintf(text + n, sizeof(text) - n, "%d. %s%s%s%s, %u КБ\n", i + 1,
+			      fw_boot_dfu(f->name) ? "⚠️ " : f->star ? "⭐ " : "",
 			      f->rel ? "📥 " : "", batch_src_date(i, d, false), f->name, (unsigned)(f->size / 1024));
 	}
 	snprintf(text + n, sizeof(text) - n, "\nСвой файл: пришли его сюда и нажми «Сохранить в память». Архив с прошивками (zoo.zip) сохраню сразу весь.\n"
 		 "⭐ этот файл зальёт кнопка " BOARD_BTN " на плате, один на каждую модель.\n"
-		 "📥 скачан из релиза: новая сборка заменит его сама.");
+		 "📥 скачан из релиза: новая сборка заменит его сама.\n"
+		 "⚠️ загрузчик: ставится только вручную, по одному узлу.");
 	kb = row(kb, "📥 Сохранить весь релиз", 'A', 0);
 	row(kb, "📥 Выбрать из релиза", 'R', 0);
 	if (lib_count()) {
@@ -905,7 +947,8 @@ static void do_delete_list(void)
 	for (int i = 0; i < lib_count(); i++) {
 		char label[128], d[24];
 
-		snprintf(label, sizeof(label), "🗑 %s%s", batch_src_date(i, d, false), lib_get(i)->name);
+		snprintf(label, sizeof(label), "🗑 %s%s%s", fw_boot_dfu(lib_get(i)->name) ? "⚠️ " : "",
+			 batch_src_date(i, d, false), lib_get(i)->name);
 		kb = row(kb, label, 'X', i);
 	}
 	if (lib_count() > 1) {
@@ -932,6 +975,9 @@ static void do_star_list(void)
 	for (int i = 0; i < lib_count(); i++) {
 		char label[128], d[24];
 
+		if (fw_boot_dfu(lib_get(i)->name)) {
+			continue;
+		}
 		snprintf(label, sizeof(label), "%s %s%s", lib_get(i)->star ? "⭐" : "☆", batch_src_date(i, d, false),
 			 lib_get(i)->name);
 		kb = row(kb, label, 'z', i);
@@ -1251,7 +1297,8 @@ static void on_text(const char *t)
 			 "2️⃣ Нажми «Поиск устройств» и выбери узел\n"
 			 "3️⃣ Возьми прошивку из памяти, из релиза или пришли файл:\n"
 			 "      • nRF52: …-OTA-….zip\n"
-			 "      • ESP32-репитер: …-update.bin\n\n"
+			 "      • ESP32-репитер: …-update.bin\n"
+			 "      • загрузчик nRF52: …_bootloader-….zip ⚠️\n\n"
 			 "🏷 Подписать узел из списка:\n"
 			 "      /name 2 Репитер балкон\n\n"
 			 "🔧 Сменить WiFi, бота или пароль: /setup\n"
@@ -1365,7 +1412,8 @@ static void on_callback(cJSON *cb)
 			core_touch();
 			ask_flash(0);
 			break;
-		case 'y': do_flash(i); break;
+		case 'y': do_flash(i, false); break;
+		case 'G': do_flash(i, true); break;
 		case 'b': do_leave(i); break;
 		}
 	}

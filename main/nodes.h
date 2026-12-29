@@ -93,17 +93,21 @@ board_match_t node_match(const target_t *t);
 bool node_fits_name(const target_t *t, const char *file);
 
 /* pct 0..100 - заливка, NODE_CHECK - записано, проверяем запуск, NODE_OTA - переводим в OTA,
- * NODE_HELLO - настраиваем компаньона после прошивки */
+ * NODE_HELLO - настраиваем компаньона после прошивки, NODE_BOOT - узел меняет себе загрузчик */
 #define NODE_CHECK (-1)
 #define NODE_OTA   (-2)
 #define NODE_HELLO (-3)
+#define NODE_BOOT  (-4)
 const char *node_stage(int pct); /* текст для отрицательных pct */
 typedef void (*node_progress_fn)(int pct);
 /* Строка перед ходом работы, когда узлов несколько. Пустая - убрать. */
 void node_set_prefix(const char *s);
 const char *node_prefix(void);
-/* Залить скачанный файл (компаньона сначала сам переведёт в OTA, а незнакомую плату проверит перед этим) / вывести из OTA. out - итог для человека. */
+/* Загрузчик зальёт в два шага: его самого, а следом прошивку из памяти, потому что прежняя сотрётся.
+ * Залить скачанный файл (компаньона сначала сам переведёт в OTA, а незнакомую плату проверит перед этим) / вывести из OTA. out - итог для человека. */
 bool node_flash(int i, node_progress_fn cb, char *out, size_t len);
+/* Загрузчик сотрёт прошивку узла: чем её заменим после него. Одна-две фразы для вопроса «точно?». */
+void node_boot_note(int i, char *out, size_t len);
 /* Что не вышло после последней удачной заливки (часы, advert) или "". */
 const char *node_note(void);
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len);

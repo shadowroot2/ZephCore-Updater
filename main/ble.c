@@ -611,12 +611,26 @@ static const char *send_image(const fw_info_t *fw, ble_progress_fn progress)
 	return NULL;
 }
 
+static bool s_erased;
+
+bool ble_dfu_erased(void) { return s_erased; }
+
+/* Другой SoftDevice сдвигает начало прошивки: прежние сборки с ним не запустятся. Нынешний узел называет в версии
+ * загрузчика: "… s140 6.1.1". Не назвал - верим плате. */
+static bool same_sd(const char *ver)
+{
+	const char *was = strstr(s_boot_ver, " s140 "), *now = strstr(ver, " s140 ");
+
+	return !was || !now || strcmp(was, now) == 0;
+}
+
 /* *again: есть смысл повторить. */
 static const char *flash_once(const ble_dev_t *dev, ble_progress_fn progress, bool *again)
 {
 	const fw_info_t *fw = fw_store_get();
-	uint32_t sz = fw->img_size;
-	const uint8_t sizes[12] = { 0, 0, 0, 0, 0, 0, 0, 0, sz, sz >> 8, sz >> 16, sz >> 24 };
+	const bool boot = fw->kind == FW_NRF_BOOT;
+	const uint32_t part[3] = { fw->sd_size, fw->bl_size, boot ? 0 : fw->img_size }; /* ESP32 тоже little-endian */
+	uint8_t sizes[12];
 	const char *err = link_open(dev);
 	int r;
 
@@ -625,7 +639,14 @@ static const char *flash_once(const ble_dev_t *dev, ble_progress_fn progress, bo
 		return err;
 	}
 
-	if (!CTRL(OP_START, 4) || write_pkt(sizes, sizeof(sizes)) != 0) {
+	memcpy(sizes, part, sizeof(sizes));
+	if (boot && !same_sd(fw->ver)) {
+		*again = false;
+		err = "В узле другой SoftDevice, с этим загрузчиком прошивка не запустится. Шить не стал";
+		goto out;
+	}
+	/* Что шлём: 4 - приложение, 1 + 2 - SoftDevice и загрузчик. */
+	if (!CTRL(OP_START, boot ? 3 : 4) || write_pkt(sizes, sizeof(sizes)) != 0) {
 		err = "Загрузчик не принял команду старта";
 		goto out;
 	}
@@ -640,6 +661,7 @@ static const char *flash_once(const ble_dev_t *dev, ble_progress_fn progress, bo
 		err = "Загрузчик отклонил размер образа";
 		goto out;
 	}
+	s_erased = true;
 
 	if (!CTRL(OP_INIT, 0) || write_pkt(fw->dat, fw->dat_len) != 0 || !CTRL(OP_INIT, 1)) {
 		err = "Не передался init-пакет";
@@ -647,7 +669,7 @@ static const char *flash_once(const ble_dev_t *dev, ble_progress_fn progress, bo
 	}
 	r = wait_resp(OP_INIT, 10000);
 	if (r != RESP_OK) {
-		err = "Загрузчик отклонил пакет: другая версия SoftDevice. "
+		err = boot ? "Узел не принял этот загрузчик" : "Загрузчик отклонил пакет: другая версия SoftDevice. "
 		      "Узел ждёт в DFU подходящую прошивку";
 		*again = r < 0;
 		goto out;
@@ -685,6 +707,8 @@ out:
 
 const char *ble_dfu_flash(const ble_dev_t *dev, ble_progress_fn progress)
 {
+	s_erased = false;
+	s_boot_ver[0] = 0;
 	const char *err = NULL;
 	bool again = true;
 
@@ -740,6 +764,32 @@ bool ble_dfu_came_back(const ble_dev_t *dev, ble_dev_t *app)
 		}
 	}
 	return false;
+}
+
+const char *ble_dfu_wait_boot(const ble_dev_t *dev, ble_dev_t *back)
+{
+	static ble_dev_t found[12];
+	const char *err = "Узел не вернулся в OTA";
+
+	s_boot_ver[0] = 0;
+	vTaskDelay(pdMS_TO_TICKS(8000)); /* копирует SoftDevice и загрузчик, дважды перезагружается */
+	for (int k = 0; k < 15; k++) {
+		const int n = ble_scan(found, 12, 5000);
+
+		for (int i = 0; i < n; i++) {
+			/* Не всякий загрузчик прибавляет к MAC единицу: у нового адрес может отличаться на неё. */
+			if (!found[i].dfu || !(same_node(dev, &found[i]) || same_node(&found[i], dev))) {
+				continue;
+			}
+			*back = found[i];
+			err = link_open(back);
+			link_close();
+			if (!err) {
+				return NULL;
+			}
+		}
+	}
+	return err;
 }
 
 const char *ble_dfu_bootloader(void) { return s_boot_ver; }

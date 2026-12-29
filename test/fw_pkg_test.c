@@ -35,6 +35,19 @@ int main(int argc, char **argv)
 	assert(fw_dfu_conflict("rak4631", "XIAO_DFU") && !fw_dfu_conflict("rak4631", "4631_DFU"));
 	assert(!fw_dfu_conflict("rak4631", "AdaDFU") && !fw_dfu_conflict("gat562_30s", "4631_DFU"));
 
+	/* Загрузчики OTAFIX */
+	const char *M6 = "thinknode_m6_bootloader-0.9.2-OTAFIX2.3-BP1.4-ota10m_s140_6.1.1.zip";
+
+	assert(!strcmp(fw_boot_dfu(M6), "TNM6_DFU") && !fw_name_supported(M6) && !fw_same_line(M6, M6));
+	assert(!fw_boot_dfu("new_board_bootloader-1.zip") && !fw_boot_dfu("thinknode_m6-repeater-OTA-1.zip"));
+	assert(!fw_boot_dfu("update-thinknode_m6_bootloader-0.9.2_nosd.uf2"));
+	assert(fw_boot_fits("TNM6_DFU", "ThinkNode M6", "") && fw_boot_fits("TNM6_DFU", "", "TNM6_DFU"));
+	assert(!fw_boot_fits("TNM6_DFU", "ThinkNode M8", "TNM6_DFU") && !fw_boot_fits("TNM6_DFU", "", "AdaDFU"));
+	assert(!fw_boot_fits("TNM6_DFU", "Heltec V3", "TNM6_DFU") && fw_boot_fits("TNM3_DFU", "M3-MAMA", ""));
+	/* имя загрузчика этой платы нам неизвестно */
+	assert(!fw_boot_fits("4631_DFU", "GAT562 30S Mesh Kit", "4631_DFU"));
+	assert(!fw_name_fits_dfu(M6, "TNM6_DFU") && !fw_name_fits_board(M6, "ThinkNode M6"));
+
 	fw_info_t fw;
 
 	for (int i = 1; i < argc; i++) {
@@ -55,7 +68,16 @@ int main(int argc, char **argv)
 		printf("%-58s %s board=%s size=%u sd=%04x\n", base, err ? err : "OK", fw.board,
 		       (unsigned)fw.img_size, fw.softdevice);
 		if (strstr(base, ".zip")) {
-			assert(!err && fw.kind == FW_NRF_ZIP);
+			assert(!err && fw.kind == (fw_boot_dfu(base) ? FW_NRF_BOOT : FW_NRF_ZIP));
+			if (fw.kind == FW_NRF_BOOT) {
+				printf("    %s, %s, %u + %u\n", fw.dfu, fw.ver, (unsigned)fw.sd_size, (unsigned)fw.bl_size);
+				assert(!strcmp(fw.dfu, fw_boot_dfu(base)) && (fw.softdevice == 0xB6 || fw.softdevice == 0x123));
+				/* чужое и незнакомое имя */
+				const char *other = strcmp(fw.dfu, "TNM6_DFU") ? "thinknode_m6_bootloader-1.zip" : "t1000_e_bootloader-1.zip";
+				fw_info_t x;
+				assert(fw_pkg_parse(other, m.n, rd, &m, &x) && x.kind == FW_NONE);
+				assert(fw_pkg_parse("boot.zip", m.n, rd, &m, &x) && x.kind == FW_NONE);
+			}
 			/* испорченный байт образа и обрезанный файл обязаны отвергаться */
 			m.d[fw.img_off + fw.img_size / 2] ^= 1;
 			assert(fw_pkg_parse(base, m.n, rd, &m, &fw));
@@ -83,6 +105,7 @@ int main(int argc, char **argv)
 	LABEL("lilygo_techo-companion-433-OTA-cb056ec58.zip", "LilyGo T-Echo · компаньон 433");
 	LABEL("thinknode_m3-companion-mama-voice-OTA-1.zip", "ThinkNode M3 · компаньон mama-voice");
 	LABEL("wio_tracker_l1_1w-repeater-OTA-1.zip", "wio_tracker_l1_1w · репитер");
+	LABEL(M6, "ThinkNode M6 · загрузчик 0.9.2-OTAFIX2.3-BP1.4-ota10m");
 	LABEL("heltec_wifi_lora32_v4-esp32s3-procpu-repeater-1-update.bin", "Heltec V4 · репитер");
 	assert(fw_name_supported("rak4631-repeater-OTA-cb056ec58.zip"));
 	assert(!fw_name_supported("t1000_e_bootloader-0.9.2-OTAFIX2.3-BP1.4_s140_7.3.0.zip"));

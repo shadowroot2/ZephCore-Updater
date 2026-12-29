@@ -60,6 +60,20 @@ static const struct { const char *dfu, *model; } DFU_MODELS[] = {
 	{ "MX25_DFU", "MinewSemi MX25LE01" },
 };
 
+/* Папки src/boards загрузчика OTAFIX: с них начинаются имена его пакетов. */
+static const struct { const char *board, *dfu; } BOOTS[] = {
+	{ "heltec_t096", "T096_DFU" },          { "heltec_t1", "T1_DFU" },
+	{ "heltec_t114", "T114_DFU" },          { "lilygo_techo", "LGTE_DFU" },
+	{ "minewsemi_mx25le01", "MX25_DFU" },   { "promicro_nrf52840", "PROM_DFU" },
+	{ "sensecap_solar_p1", "SCAP_DFU" },    { "t1000_e", "T1KE_DFU" },
+	{ "thinknode_m1", "TNM1_DFU" },         { "thinknode_m3", "TNM3_DFU" },
+	{ "thinknode_m6", "TNM6_DFU" },         { "thinknode_m8", "TNM8_DFU" },
+	{ "wio_tracker_l1", "WTL1_DFU" },       { "wiscore_rak3401", "3401_DFU" },
+	{ "wiscore_rak4631_board", "4631_DFU" }, { "wismesh_tag", "RTAG_DFU" },
+	{ "xiao_nrf52840_ble", "XIAO_DFU" },    { "xiao_nrf52840_ble_sense", "XIAO_DFU" },
+};
+#define BOOT_MARK "_bootloader-"
+
 /* CONFIG_ZEPHCORE_BOARD_NAME из zephcore/boards/esp32/<плата>/board.conf */
 static const struct { const char *board, *name; } ESP_BOARDS[] = {
 	{ "meshnology_w12", "Meshnology W12" },
@@ -82,6 +96,9 @@ static const struct { const char *board, *name; } ESP_BOARDS[] = {
 
 #define COUNT(a) (sizeof(a) / sizeof((a)[0]))
 
+#define BL_START 0xF4000 /* место загрузчика nRF52840, до 0xFE000 */
+#define BL_MAX   0xA000
+
 static uint16_t le16(const uint8_t *p) { return p[0] | p[1] << 8; }
 static uint32_t le32(const uint8_t *p) { return le16(p) | (uint32_t)le16(p + 2) << 16; }
 
@@ -103,6 +120,75 @@ static uint16_t crc16(uint16_t crc, const uint8_t *p, uint32_t n)
 		crc ^= ((crc & 0xFF) << 4) << 1;
 	}
 	return crc;
+}
+
+/* Число после ключа в manifest.json. */
+static uint32_t man_num(const char *man, const char *key)
+{
+	const char *p = strstr(man, key);
+	unsigned v = 0;
+
+	return p && sscanf(p + strlen(key), " : %u", &v) == 1 ? v : 0;
+}
+
+/* Плату и версию называет сам загрузчик: имени файла не верим. */
+static const char *parse_boot(uint32_t off, fw_read_fn rd, void *ctx, fw_info_t *out)
+{
+	static const char *const BAD = "Странный пакет загрузчика";
+	static uint8_t b[1024];
+	enum { STEP = sizeof(b) - 128 }; /* куски внахлёст: строка целиком попадёт в один из них */
+	const uint32_t bl = off + out->sd_size;
+
+	/* SoftDevice начинается с 0x1000, его описание лежит по 0x3000: метка и номер. */
+	if (out->sd_size < 0x2010 || !rd(ctx, off + 0x2004, b, 12) || le32(b) != 0x51B1E5DB) {
+		return BAD;
+	}
+	out->softdevice = le16(b + 8);
+	/* Таблица векторов: стек в ОЗУ, старт внутри места загрузчика nRF52840. */
+	if (!rd(ctx, bl, b, 8) || le32(b) >> 20 != 0x200 || le32(b + 4) < BL_START ||
+	    le32(b + 4) >= BL_START + out->bl_size) {
+		return BAD;
+	}
+	for (uint32_t at = 0; at < out->bl_size; at += STEP) {
+		const uint32_t n = out->bl_size - at < sizeof(b) ? out->bl_size - at : sizeof(b);
+
+		if (!rd(ctx, bl + at, b, n)) {
+			return BAD;
+		}
+		for (uint32_t i = 0; i < n; i++) {
+			for (size_t k = 0; b[i] == '_' && k < COUNT(DFU_MODELS); k++) {
+				const char *d = DFU_MODELS[k].dfu;
+				const size_t len = strlen(d), head = len - 4; /* до "_DFU" */
+
+				if (i >= head && i + 5 <= n && len > strlen(out->dfu) &&
+				    memcmp(b + i - head, d, len + 1) == 0) {
+					snprintf(out->dfu, sizeof(out->dfu), "%s", d);
+				}
+			}
+			if (!out->ver[0] && i + 6 < n && memcmp(b + i, " s140 ", 6) == 0) {
+				uint32_t s = i, e = i + 6;
+
+				while (s && b[s - 1] > ' ' && b[s - 1] < 127) {
+					s--;
+				}
+				while (e < n && b[e] > ' ' && b[e] < 127) {
+					e++;
+				}
+				if (s < i && e < n && !b[e] && e - s < sizeof(out->ver)) {
+					memcpy(out->ver, b + s, e - s);
+				}
+			}
+		}
+	}
+	const char *want = fw_boot_dfu(out->name);
+
+	if (!out->dfu[0] || !out->ver[0]) {
+		return "Не узнал плату этого загрузчика, прошивать его не буду";
+	}
+	if (!want) {
+		return "Не узнал плату по имени файла. Оно должно быть как у OTAFIX: thinknode_m6_bootloader-….zip";
+	}
+	return strcmp(want, out->dfu) ? "Имя файла от одной платы, а загрузчик внутри от другой" : NULL;
 }
 
 static const char *parse_zip(uint32_t size, fw_read_fn rd, void *ctx, fw_info_t *out)
@@ -178,21 +264,32 @@ static const char *parse_zip(uint32_t size, fw_read_fn rd, void *ctx, fw_info_t 
 		return "Это не OTA-пакет nRF52";
 	}
 
-	/* Только приложение: пакет с SoftDevice/загрузчиком сюда не пускаем. */
+	/* Приложение или SoftDevice вместе с загрузчиком, как их собирает OTAFIX. */
 	if (!rd(ctx, man_off, buf, man_len)) {
 		return BAD;
 	}
 	buf[man_len] = 0;
-	if (!strstr((char *)buf, "\"application\"") || strstr((char *)buf, "\"bootloader\"") ||
-	    strstr((char *)buf, "\"softdevice\"") ||
-	    strstr((char *)buf, "\"softdevice_bootloader\"")) {
-		return "Пакет не для приложения (загрузчик или SoftDevice)";
+	const bool app = strstr((char *)buf, "\"application\""), boot = strstr((char *)buf, "\"softdevice_bootloader\"");
+
+	if (app == boot || strstr((char *)buf, "\"bootloader\"") || strstr((char *)buf, "\"softdevice\"")) {
+		return "Такой пакет не прошиваю: нужна прошивка или загрузчик вместе с SoftDevice";
+	}
+	if (boot) {
+		out->sd_size = man_num((char *)buf, "\"sd_size\"");
+		out->bl_size = man_num((char *)buf, "\"bl_size\"");
+		if (!out->sd_size || !out->bl_size || out->sd_size % 4 || out->bl_size % 4 || out->bl_size > BL_MAX ||
+		    out->sd_size > out->img_size || out->img_size - out->sd_size != out->bl_size) {
+			return "Странный пакет загрузчика";
+		}
 	}
 
 	/* dat: type u16, rev u16, app_ver u32, sd_count u16, sd[] u16, crc16 */
 	if (!rd(ctx, dat_off, out->dat, out->dat_len) || out->dat_len < 14 ||
 	    le16(out->dat) != 0x52 || le16(out->dat + 8) != 1 || out->dat_len != 14) {
 		return "Странный init-пакет";
+	}
+	if (boot && le16(out->dat + 2) != 52840) {
+		return "Этот загрузчик не для nRF52840";
 	}
 	out->softdevice = le16(out->dat + 10);
 	if (out->img_size == 0 || out->img_size % 4) {
@@ -215,7 +312,7 @@ static const char *parse_zip(uint32_t size, fw_read_fn rd, void *ctx, fw_info_t 
 		return "CRC образа не сошёлся, файл повреждён";
 	}
 	out->img_off = bin_off;
-	return NULL;
+	return boot ? parse_boot(bin_off, rd, ctx, out) : NULL;
 }
 
 /* Подписанный образ MCUboot: заголовок, тело, TLV-хвост с хешем. */
@@ -248,6 +345,11 @@ const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *c
 	}
 	snprintf(out->name, sizeof(out->name), "%s", name);
 	snprintf(out->board, sizeof(out->board), "%.*s", (int)strcspn(name, "-"), name);
+	char *tail = strstr(out->board, "_bootloader");
+
+	if (tail) {
+		*tail = 0;
+	}
 
 	if (strncmp(name, "zephcore-updater", 16) == 0 && ends_with(name, ".bin")) {
 		static const char STICK[] = "zephcore-updater-sticks3";
@@ -262,7 +364,7 @@ const char *fw_pkg_parse(const char *name, uint32_t size, fw_read_fn rd, void *c
 	}
 	if (ends_with(name, ".zip")) {
 		err = parse_zip(size, rd, ctx, out);
-		out->kind = err ? FW_NONE : FW_NRF_ZIP;
+		out->kind = err ? FW_NONE : out->bl_size ? FW_NRF_BOOT : FW_NRF_ZIP;
 		return err;
 	}
 	if (ends_with(name, "-update.bin")) {
@@ -320,6 +422,32 @@ bool fw_name_supported(const char *name)
 	       (ends_with(name, "-update.bin") && !strstr(name, "-companion"));
 }
 
+const char *fw_boot_dfu(const char *name)
+{
+	const char *m = strstr(name, BOOT_MARK);
+
+	for (size_t i = 0; m && ends_with(name, ".zip") && i < COUNT(BOOTS); i++) {
+		if (strlen(BOOTS[i].board) == (size_t)(m - name) && strncmp(BOOTS[i].board, name, m - name) == 0) {
+			return BOOTS[i].dfu;
+		}
+	}
+	return NULL;
+}
+
+bool fw_boot_fits(const char *boot, const char *board, const char *dfu_name)
+{
+	const char *b = board[0] ? fw_nrf_board(board) : NULL;
+
+	for (size_t i = 0; b && i < COUNT(NRF_BOARDS); i++) {
+		if (strcmp(NRF_BOARDS[i].board, b) == 0) {
+			return strcmp(NRF_BOARDS[i].dfu, boot) == 0;
+		}
+	}
+	return !board[0] && strcmp(dfu_name, boot) == 0;
+}
+
+bool fw_sd_ok(const fw_info_t *app, uint16_t sd) { return app->softdevice == 0xFFFE || app->softdevice == sd; }
+
 /* Длина имени без номера сборки: "rak4631-repeater" из "rak4631-repeater-OTA-1.zip". */
 static size_t line_len(const char *name)
 {
@@ -355,6 +483,14 @@ void fw_name_label(const char *name, char *out, size_t len)
 	};
 	char board[40];
 	const char *title = board, *end = strstr(name, "-OTA-");
+	const char *boot = fw_boot_dfu(name);
+
+	if (boot) { /* "ThinkNode M6 · загрузчик 0.9.2-OTAFIX2.3-BP1.4" */
+		const char *v = strstr(name, BOOT_MARK) + strlen(BOOT_MARK), *e = strstr(v, "_s140");
+
+		snprintf(out, len, "%s · загрузчик %.*s", fw_dfu_model(boot), (int)(e ? e - v : (int)strlen(v) - 4), v);
+		return;
+	}
 
 	snprintf(board, sizeof(board), "%.*s", (int)strcspn(name, "-"), name);
 	for (size_t i = 0; i < COUNT(NRF_BOARDS); i++) {

@@ -25,6 +25,7 @@ typedef enum { UI_DOT_NONE, UI_DOT_GREEN, UI_DOT_YELLOW, UI_DOT_RED } ui_dot_t;
 typedef struct {
 	char text[160]; /* длинный пункт под курсором прокручивается */
 	uint8_t dot;    /* ui_dot_t */
+	bool warn;      /* опасный пункт: красный */
 } ui_item_t;
 
 typedef struct {

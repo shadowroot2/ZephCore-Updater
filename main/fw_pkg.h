@@ -8,7 +8,7 @@
 #define FW_SELF_NAME "zephcore-updater"
 #endif
 
-typedef enum { FW_NONE, FW_NRF_ZIP, FW_ESP_BIN, FW_SELF } fw_kind_t;
+typedef enum { FW_NONE, FW_NRF_ZIP, FW_NRF_BOOT, FW_ESP_BIN, FW_SELF } fw_kind_t;
 typedef enum { BOARD_MATCH, BOARD_MISMATCH, BOARD_UNKNOWN } board_match_t;
 
 /* Чтение куска файла; true при успехе. */
@@ -22,7 +22,11 @@ typedef struct {
 	uint32_t img_size;
 	uint8_t dat[64];    /* init-пакет nRF DFU */
 	uint32_t dat_len;
-	uint16_t softdevice;
+	uint16_t softdevice; /* какой нужен прошивке, 0xFFFE - любой; у загрузчика - какой внутри */
+	/* Только у загрузчика: образ состоит из SoftDevice и самого загрузчика. */
+	uint32_t sd_size, bl_size;
+	char dfu[12];       /* BLE-имя из самого образа: "TNM6_DFU" */
+	char ver[48];       /* "0.9.2-OTAFIX2.3-BP1.4 s140 6.1.1", так же его назовёт узел */
 } fw_info_t;
 
 /* NULL при успехе, иначе текст ошибки для пользователя. */
@@ -35,6 +39,13 @@ bool fw_self_version(const char *name, char *out, size_t len);
 bool fw_ver_newer(const char *a, const char *b);
 /* Умеем ли заливать файл с таким именем. */
 bool fw_name_supported(const char *name);
+/* Загрузчик "thinknode_m6_bootloader-….zip": BLE-имя его платы. NULL - это не загрузчик или плата незнакома. */
+const char *fw_boot_dfu(const char *name);
+/* Подходит ли загрузчик с BLE-именем boot узлу. board - плата, которую назвал узел, или "": тогда судим
+ * по имени его нынешнего загрузчика dfu_name. */
+bool fw_boot_fits(const char *boot, const char *board, const char *dfu_name);
+/* Запустится ли прошивка с этим SoftDevice. */
+bool fw_sd_ok(const fw_info_t *app, uint16_t sd);
 /* Одна и та же прошивка разных сборок: плата, роль и вариант совпадают. */
 bool fw_same_line(const char *a, const char *b);
 /* Подпись для кнопки: "xiao_nrf52840-repeater-OTA-1.zip" -> "XIAO nRF52840 · репитер". */

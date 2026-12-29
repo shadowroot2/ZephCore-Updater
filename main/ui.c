@@ -67,12 +67,13 @@ static uint32_t next(const char **p)
 
 static const uint16_t *glyph(uint32_t c)
 {
-	/* ⚡ - единственный эмодзи, который рисуем: узел на зарядке */
+	/* Из эмодзи рисуем только ⚡ (узел на зарядке) и ⚠ */
 	static const uint16_t BOLT[FONT_H] = { [5] = 0x0600, 0x0C00, 0x1800, 0x3000, 0x7E00, 0x0C00, 0x1800, 0x3000, 0x6000, 0x4000 };
+	static const uint16_t WARN[FONT_H] = { [5] = 0x0C00, 0x1E00, 0x1200, 0x3300, 0x2D00, 0x6D80, 0x4C80, 0xC0C0, 0x8C40, 0xFFC0 };
 	int lo = 0, hi = FONT_N - 1;
 
-	if (c == 0x26A1) {
-		return BOLT;
+	if (c == 0x26A1 || c == 0x26A0) {
+		return c == 0x26A1 ? BOLT : WARN;
 	}
 
 	while (lo <= hi) {
@@ -100,6 +101,9 @@ static uint32_t next_shown(const char **p)
 
 		if (c == 0 || c == '\n') {
 			return c;
+		}
+		if (c == 0xFE0F) { /* довесок к ⚠️: пробел после него нужен */
+			continue;
 		}
 		if (!glyph(c)) {
 			skipped = true;
@@ -393,11 +397,11 @@ static void menu(const ui_t *u)
 				static const uint8_t R[] = { 4, 2, 1, 1 };
 				const int e = k < 21 - 1 - k ? k : 21 - 1 - k, in = e < 4 ? R[e] : 0;
 
-				fill(in, ROW(row) - 1 + k, UI_W - 2 * in, 1, MC_BLUE);
+				fill(in, ROW(row) - 1 + k, UI_W - 2 * in, 1, it->warn ? RED : MC_BLUE);
 			}
 			moving(x, ROW(row), it->text, max, u->tick - m->since, WHITE);
 		} else {
-			text(x, ROW(row), it->text, max, MC_TEXT);
+			text(x, ROW(row), it->text, max, it->warn ? RGB(255, 100, 100) : MC_TEXT);
 		}
 		if (it->dot) {
 			fill(3, ROW(row) + 6, 7, 7, DOT[it->dot]);

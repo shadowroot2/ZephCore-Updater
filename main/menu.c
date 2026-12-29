@@ -91,7 +91,8 @@ static volatile int s_old;  /* сколько узлов отстали от р�
 static uint32_t s_mask;     /* чьи платы сейчас узнаём */
 
 /* Вопрос «точно?» и задание, которое начнётся после «да». */
-static struct { char note[256], yes[48], act[8], text[100]; int i; after_t after; } s_ask;
+/* danger - загрузчик: пункт красный. more - спросить ещё раз, этими словами. */
+static struct { char note[256], yes[48], act[8], text[100]; int i; after_t after; bool danger; const char *more; } s_ask;
 
 /* ---------- Сборка экрана ---------- */
 
@@ -110,9 +111,18 @@ static void add(cmd_t cmd, int arg, ui_dot_t dot, const char *fmt, ...)
 	va_end(ap);
 	utf8_clean(it->text);
 	it->dot = dot;
+	it->warn = false;
 	s_cmd[s_view.n].cmd = cmd;
 	s_cmd[s_view.n].arg = (int16_t)arg;
 	s_view.n++;
+}
+
+/* Последний добавленный пункт опасный. */
+static void add_warn(bool on)
+{
+	if (on && s_view.n) {
+		s_items[s_view.n - 1].warn = true;
+	}
 }
 
 static ui_dot_t signal_of(const target_t *t)
@@ -140,10 +150,13 @@ static void add_files(int node, cmd_t cmd)
 		const int n = pass ? release_count() : lib_count(), base = pass ? BATCH_REL : 0;
 
 		for (int k = 0; k < n; k++) {
-			if (batch_src_ok(node, base + k)) {
+			const bool boot = fw_boot_dfu(batch_src_name(base + k));
+
+			if (batch_src_ok(node, base + k) && !(boot && cmd == C_PICKED)) { /* загрузчики в очередь не ставим */
 				fw_name_label(batch_src_name(base + k), l, sizeof(l));
-				add(cmd, base + k, batch_has(node, base + k) ? UI_DOT_GREEN : UI_DOT_NONE, "%s%s%s",
-				    batch_src_date(base + k, d, false), l, pass ? " (релиз)" : "");
+				add(cmd, base + k, batch_has(node, base + k) ? UI_DOT_GREEN : UI_DOT_NONE, "%s%s%s%s",
+				    boot ? "⚠️ " : "", batch_src_date(base + k, d, false), l, pass ? " (релиз)" : "");
+				add_warn(boot);
 			}
 		}
 	}
@@ -256,9 +269,13 @@ static void build_file(int i)
 	const lib_file_t *f = lib_get(i);
 	char d[24];
 
-	strcpy(s_view.title, "ПРОШИВКА");
+	const bool boot = fw_boot_dfu(f->name);
+
+	strcpy(s_view.title, boot ? "ЗАГРУЗЧИК" : "ПРОШИВКА");
 	snprintf(s_view.note, sizeof(s_view.note), "%s%s", batch_src_date(i, d, false), f->name);
-	add(C_STAR, i, 0, f->star ? "Снять отметку " BOARD_BTN : "Заливать по " BOARD_BTN);
+	if (!boot) {
+		add(C_STAR, i, 0, f->star ? "Снять отметку " BOARD_BTN : "Заливать по " BOARD_BTN);
+	}
 	add(C_DEL, i, 0, "Удалить");
 	add(C_BACK, 0, 0, "Назад");
 }
@@ -273,7 +290,9 @@ static void build_lib(void)
 	}
 	for (int k = 0; k < lib_count(); k++) {
 		fw_name_label(lib_get(k)->name, l, sizeof(l));
-		add(C_OPEN, S_FILE | k << 8, lib_get(k)->star ? UI_DOT_YELLOW : 0, "%s%s", l, batch_src_date(k, d, true));
+		add(C_OPEN, S_FILE | k << 8, lib_get(k)->star ? UI_DOT_YELLOW : 0, "%s%s%s",
+		    fw_boot_dfu(lib_get(k)->name) ? "⚠️ " : "", l, batch_src_date(k, d, true));
+		add_warn(fw_boot_dfu(lib_get(k)->name));
 	}
 	if (net_connected() && !net_local()) {
 		add(C_REL, 0, 0, "Добавить из релиза");
@@ -488,6 +507,7 @@ static bool build(void)
 		strlcpy(s_view.note, s_ask.note, sizeof(s_view.note));
 		add(C_BACK, 0, 0, "Нет");
 		add(C_YES, 0, 0, "%s", s_ask.yes);
+		add_warn(s_ask.danger);
 		break;
 	}
 	f->sel = f->sel < s_view.n ? f->sel : s_view.n - 1;
@@ -662,6 +682,8 @@ static void ask(const char *act, int i, const char *text, after_t after, const c
 	utf8_clean_text(s_ask.note);
 	s_ask.i = i;
 	s_ask.after = after;
+	s_ask.danger = false;
+	s_ask.more = NULL;
 	push(S_CONFIRM, 0);
 }
 
@@ -672,6 +694,13 @@ static void ask_flash(int node, int src)
 	node_describe(node_get(node), name, sizeof(name), info, sizeof(info));
 	fw_name_label(batch_src_name(src), l, sizeof(l));
 	snprintf(pair, sizeof(pair), "%d:%d", node, src);
+	if (fw_boot_dfu(batch_src_name(src))) { /* на пояснение две строки по 24 знака */
+		ask("batch", 0, pair, A_ROOT, "Сменить загрузчик", batch_default(node) >= 0
+			? "⚠️ Сотру прошивку узла, потом залью новую" : "⚠️ Сотру прошивку узла, а замены ей нет");
+		s_ask.danger = true;
+		s_ask.more = "⚠️ Не отключай узел: может не включиться";
+		return;
+	}
 	snprintf(note, sizeof(note), "%s\nв %s", l, name);
 	ask("batch", 0, pair, A_ROOT, "Да, залить", note);
 }
@@ -815,6 +844,13 @@ static void choose(void)
 		break;
 	case C_YES:
 		pop();
+		if (s_ask.more) {
+			strlcpy(s_ask.note, s_ask.more, sizeof(s_ask.note));
+			strlcpy(s_ask.yes, "Да, я уверен", sizeof(s_ask.yes));
+			s_ask.more = NULL;
+			push(S_CONFIRM, 0);
+			break;
+		}
 		if (strcmp(s_ask.act, "off") == 0 || strcmp(s_ask.act, "reboot") == 0) {
 			s_bye = s_ask.act[0] == 'o' ? BYE_OFF : BYE_REBOOT; /* выполнит menu_task */
 			break;

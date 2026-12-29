@@ -90,7 +90,7 @@ static void report(const char *text)
 
 static void on_progress(int pct)
 {
-	char b[320];
+	char b[640];
 
 	if (pct >= 0 && esp_timer_get_time() - s_edit_at < 10 * 1000000LL) {
 		return;
@@ -459,6 +459,12 @@ static cJSON *node_json(int i)
 	cJSON_AddBoolToObject(o, "wifi", t->wifi);
 	if (fw && fw->kind != FW_SELF) {
 		cJSON_AddNumberToObject(o, "fit", node_match(t)); /* board_match_t */
+		if (fw->kind == FW_NRF_BOOT) {
+			char note[384];
+
+			node_boot_note(i, note, sizeof(note));
+			cJSON_AddStringToObject(o, "note", note);
+		}
 	}
 	for (int k = 0; node_usable(t) && k < release_count(); k++) {
 		if (node_fits_name(t, release_file(k)->name)) {
@@ -511,6 +517,7 @@ static void lib_json(cJSON *j)
 		cJSON_AddNumberToObject(f, "size", lib_get(k)->size);
 		cJSON_AddNumberToObject(f, "at", batch_src_time(k));
 		cJSON_AddBoolToObject(f, "star", lib_get(k)->star);
+		cJSON_AddBoolToObject(f, "boot", fw_boot_dfu(lib_get(k)->name) != NULL);
 		cJSON_AddBoolToObject(f, "fromRel", lib_get(k)->rel);
 		cJSON_AddItemToArray(lib, f);
 	}
@@ -591,6 +598,7 @@ static esp_err_t state_get(httpd_req_t *r)
 			utf8_clean(fn);
 			cJSON_AddStringToObject(j, "fw", fn);
 			cJSON_AddBoolToObject(j, "self", fw->kind == FW_SELF);
+			cJSON_AddBoolToObject(j, "boot", fw->kind == FW_NRF_BOOT);
 			cJSON_AddBoolToObject(j, "saved", lib_has(fw->name, fw_store_size()));
 		}
 		for (int i = 0; i < nodes_count(); i++) {
@@ -726,7 +734,9 @@ static const char *check_job(const char *act, int i, const char *text)
 		return node_mask(text) ? NULL : "Отметь хотя бы один узел";
 	}
 	if (strcmp(act, "flash") == 0) {
-		return !node || !node_usable(node_get(i)) ? "Плата узла неизвестна, выбери его заново" : NULL;
+		return !node || !node_usable(node_get(i)) ? "Плата узла неизвестна, выбери его заново"
+		       : fw && fw->kind == FW_NRF_BOOT && strcmp(text, "boot") ? "Это загрузчик, обнови страницу и подтверди его замену"
+									  : NULL;
 	}
 	if (strcmp(act, "leave") == 0) {
 		return !node || !node_ready(node_get(i)) ? "Узел не в режиме OTA" : NULL;

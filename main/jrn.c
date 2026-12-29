@@ -98,7 +98,7 @@ void jrn_add(const uint8_t mac[6], uint8_t who, const char *node, const char *fi
 const jrn_t *jrn_last(const uint8_t mac[6])
 {
 	for (int i = 0; i < s_n; i++) {
-		if (memcmp(s_log[i].mac, mac, 6) == 0) {
+		if (memcmp(s_log[i].mac, mac, 6) == 0 && !fw_boot_dfu(s_log[i].file)) {
 			return &s_log[i];
 		}
 	}
@@ -113,6 +113,19 @@ const jrn_t *jrn_node(const target_t *t)
 	const jrn_t *a = jrn_last(mac), *b = t->wifi ? NULL : jrn_last(t->ble.addr);
 
 	return !a || (b && b < a) ? b : a; /* новые записи в начале */
+}
+
+bool jrn_erased(const target_t *t)
+{
+	uint8_t mac[6];
+
+	node_mac(t, mac);
+	for (int i = 0; i < s_n; i++) {
+		if (memcmp(s_log[i].mac, mac, 6) == 0 || (!t->wifi && memcmp(s_log[i].mac, t->ble.addr, 6) == 0)) {
+			return fw_boot_dfu(s_log[i].file) != NULL;
+		}
+	}
+	return false;
 }
 
 bool jrn_is_last(int i) { return jrn_last(s_log[i].mac) == &s_log[i]; }

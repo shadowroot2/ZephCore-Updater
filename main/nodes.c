@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "batch.h"
 #include "esp_attr.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
@@ -17,6 +18,7 @@
 #include "dl.h"
 #include "jrn.h"
 #include "led.h"
+#include "lib.h"
 #include "release.h"
 #include "nvs.h"
 #include "wifi_ota.h"
@@ -525,6 +527,10 @@ board_match_t node_match(const target_t *t)
 {
 	const fw_info_t *fw = fw_store_get();
 
+	if (fw && fw->kind == FW_NRF_BOOT) { /* тут сомнений быть не должно: незнакомому узлу не подходит */
+		return !t->wifi && node_usable(t) && fw_boot_fits(fw->dfu, t->board, t->ble.name) ? BOARD_MATCH
+											      : BOARD_MISMATCH;
+	}
 	if (!fw || fw->kind != (t->wifi ? FW_ESP_BIN : FW_NRF_ZIP)) {
 		return BOARD_MISMATCH;
 	}
@@ -540,6 +546,11 @@ board_match_t node_match(const target_t *t)
 
 bool node_fits_name(const target_t *t, const char *file)
 {
+	const char *boot = fw_boot_dfu(file);
+
+	if (boot) {
+		return !t->wifi && node_usable(t) && fw_boot_fits(boot, t->board, t->ble.name);
+	}
 	return t->wifi ? fw_name_is_esp(file)
 	       : t->board[0] ? fw_name_fits_board(file, t->board)
 			     : t->ble.dfu && fw_name_fits_dfu(file, t->ble.name);
@@ -597,7 +608,7 @@ const char *core_self_release(void)
 /* ---------- Заливка ---------- */
 
 static node_progress_fn s_cb;
-static char s_prefix[128]; /* "📋 Узел 2 из 3: Балкон" с переводом строки */
+static char s_prefix[224]; /* "📋 Узел 2 из 3: Балкон" с переводом строки */
 
 const char *node_prefix(void) { return s_prefix; }
 
@@ -626,6 +637,7 @@ static void journal(const target_t *t, const char *board, const char *err)
 const char *node_stage(int pct)
 {
 	return pct == NODE_OTA ? "🔗 Подключаюсь к узлу и перевожу его в OTA, это до полутора минут…"
+	       : pct == NODE_BOOT ? "🧰 Узел меняет загрузчик, это до минуты…"
 	       : pct == NODE_HELLO ? "🕐 Выставляю компаньону часы и отправляю advert…"
 			       : "⏳ Готово, проверяю, запустился ли узел…";
 }
@@ -633,7 +645,8 @@ const char *node_stage(int pct)
 /* Проценты видят все: веб-страница через op_status, бот через s_cb. */
 static void on_progress(int pct)
 {
-	op_status(pct < 0 ? -1 : pct, "%s%s", s_prefix, pct < 0 ? node_stage(pct) : "⏳ Заливаю прошивку…");
+	op_status(pct < 0 ? -1 : pct, "%s%s", s_prefix, pct < 0 ? node_stage(pct)
+		  : fw_store_get()->kind == FW_NRF_BOOT ? "⏳ Заливаю загрузчик…" : "⏳ Заливаю прошивку…");
 	s_cb(pct);
 }
 
@@ -657,7 +670,10 @@ static const char *enter_ota(target_t *t, bool *touched)
 	t->ver[0] = 0; /* версию скоро сменим */
 	t->asked = 0;
 	t->mv = 0;
-	if (fw_dfu_conflict(fw_store_get()->board, dfu.name)) {
+	const fw_info_t *fw = fw_store_get();
+
+	/* У загрузчика плату знаем точно. Чужим именем узел мог назваться, только если в нём чужой загрузчик. */
+	if (fw->kind == FW_NRF_BOOT ? fw_dfu_model(dfu.name) && strcmp(fw->dfu, dfu.name) : fw_dfu_conflict(fw->board, dfu.name)) {
 		err = ble_dfu_leave(&dfu);
 		return err ? "Загрузчик от другой платы, прошивать не стал. Узел ждёт в режиме OTA"
 			   : "Загрузчик от другой платы, прошивать не стал. Вернул узел в обычный режим";
@@ -669,7 +685,7 @@ static char s_note[200];
 
 const char *node_note(void) { return s_note; }
 
-bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
+static bool flash_app(int i, node_progress_fn cb, char *out, size_t len)
 {
 	ble_dev_t app;
 	ble_comp_t info = { 0 };
@@ -769,6 +785,184 @@ bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
 	}
 	op_result(!err && !not_started, out);
 	return !err && !not_started;
+}
+
+/* ---------- Загрузчик ---------- */
+
+void node_boot_note(int i, char *out, size_t len)
+{
+	const int src = batch_default(i);
+
+	if (src >= 0) {
+		snprintf(out, len, "Прошивка узла сотрётся, настройки останутся. Следом залью %s", batch_src_name(src));
+	} else {
+		snprintf(out, len, "Прошивка узла сотрётся, настройки останутся. %s: узел будет ждать её в OTA",
+			 src == BATCH_ASK ? "Прошивок для него несколько, нужную выберешь потом сам"
+					  : "Подходящей прошивки в памяти нет, лучше сначала пришли её");
+	}
+}
+
+/* Подготовить прошивку, которая заменит стёртую: она должна лежать в памяти, быть целой и подходить к SoftDevice из
+ * пакета. После этого в рабочем месте снова загрузчик. file пустой - заливать следом нечего. */
+static const char *boot_prepare(int i, char file[96])
+{
+	const fw_info_t *fw = fw_store_get();
+	const uint16_t sd = fw->softdevice;
+	const int src = batch_default(i);
+	char boot[sizeof(fw->name)];
+	bool had;
+	const char *err;
+
+	file[0] = 0;
+	if (src < 0) {
+		return NULL;
+	}
+	strlcpy(boot, fw->name, sizeof(boot));
+	snprintf(file, 96, "%s", batch_src_name(src)); /* номера сейчас сдвинутся */
+	err = lib_save_quiet(&had); /* рабочее место одно, файлов два: оба берём из памяти */
+	if (err) {
+		return err;
+	}
+	if (src >= BATCH_REL) {
+		err = lib_fetch_release(src - BATCH_REL);
+		if (!err && lib_find(file) < 0) {
+			err = "Прошивка узла не поместилась в память, удали лишние";
+		}
+	} else {
+		const int k = lib_find(file);
+
+		err = k < 0 ? "Файл пропал из памяти" : lib_load(k);
+	}
+	if (!err && !fw_sd_ok(fw_store_get(), sd)) {
+		err = "Прошивка узла собрана под другой SoftDevice и с этим загрузчиком не запустится";
+	}
+	const int k = lib_find(boot);
+	const char *e = k < 0 ? "Загрузчик пропал из памяти" : lib_load(k); /* и при ошибке: пусть остаётся выбранным */
+
+	return err ? err : e;
+}
+
+/* Строка шага поверх «Узел 2 из 3» от очереди. */
+static void step(const char *queue, const char *text)
+{
+	snprintf(s_prefix, sizeof(s_prefix), "%.170s%s\n\n", queue, text);
+	utf8_clean_text(s_prefix);
+}
+
+static bool boot_fail(char *out, size_t len, const char *err, const char *tail)
+{
+	led_set(LED_ERROR);
+	ESP_LOGW(TAG, "загрузчик: %s", err);
+	snprintf(out, len, "❌ %s\n\n%s", err, tail);
+	op_result(false, out);
+	return false;
+}
+
+static bool flash_boot(int i, node_progress_fn cb, char *out, size_t len)
+{
+	static const char SAFE[] = "Узел не тронут, работает как раньше.";
+	static char app[96], queue[sizeof(s_prefix)], was[48], want[48], now[48], ver[160];
+	EXT_RAM_BSS_ATTR static char res[1400];
+	target_t t = s_dev[i];
+	bool touched = false;
+	const char *err;
+
+	s_note[0] = 0;
+	s_cb = cb;
+	if (!node_usable(&t) && t.comp) {
+		op_status(-1, "%s🔗 Подключаюсь к узлу и узнаю плату…", s_prefix);
+		err = ask_node(&t);
+		s_dev[i] = t;
+		if (err) {
+			return boot_fail(out, len, err, SAFE);
+		}
+	}
+	if (node_match(&t) != BOARD_MATCH) {
+		return boot_fail(out, len, "Загрузчик не подходит этому узлу", node_ready(&t) ? "Узел не тронут, ждёт в OTA." : SAFE);
+	}
+	err = boot_prepare(i, app);
+	if (err) {
+		return boot_fail(out, len, err, node_ready(&t) ? "Узел не тронут, ждёт в OTA." : SAFE);
+	}
+	strlcpy(want, fw_store_get()->ver, sizeof(want));
+	strlcpy(queue, s_prefix, sizeof(queue));
+	step(queue, app[0] ? "🧰 Шаг 1 из 2: загрузчик" : "🧰 Загрузчик");
+	led_set(LED_FLASH);
+	if (!node_ready(&t)) {
+		err = enter_ota(&t, &touched);
+		s_dev[i] = t;
+	}
+	if (err) {
+		strlcpy(s_prefix, queue, sizeof(s_prefix));
+		return boot_fail(out, len, err, touched ? "Загрузчик прежний." : SAFE);
+	}
+	op_status(-1, "%s⏳ Подключаюсь к узлу по BLE…", s_prefix);
+	err = ble_dfu_flash(&t.ble, on_progress);
+	const bool erased = ble_dfu_erased();
+
+	strlcpy(was, ble_dfu_bootloader(), sizeof(was));
+	if (err) {
+		journal(&t, "", err);
+		strlcpy(s_prefix, queue, sizeof(s_prefix));
+		return boot_fail(out, len, err, erased
+			? "Загрузчик в узле прежний и рабочий, но прошивка уже стёрта. Узел ждёт в OTA: нажми «Поиск устройств» и "
+			  "залей загрузчик ещё раз или обычную прошивку."
+			: "Прошивка узла цела. Нажми «Поиск устройств» и повтори.");
+	}
+	on_progress(NODE_BOOT);
+	led_set(LED_SCAN);
+	err = ble_dfu_wait_boot(&t.ble, &t.ble);
+	strlcpy(now, ble_dfu_bootloader(), sizeof(now));
+	/* Версии нет - не прочиталась; прежняя - узел не успел записать отметку и новый загрузчик не взял. */
+	const bool same = !err && now[0] && strcmp(now, want) != 0;
+
+	journal(&t, "", err ? err : same ? "загрузчик остался прежним" : NULL);
+	strlcpy(s_prefix, queue, sizeof(s_prefix));
+	if (err) {
+		return boot_fail(out, len, "Загрузчик записан, но узел не вернулся в OTA",
+				 "Подожди минуту, нажми «Поиск устройств» и залей узлу обычную прошивку: прежняя стёрта.");
+	}
+	s_dev[i].ble = t.ble;
+	utf8_clean(was);
+	utf8_clean(now);
+	if (same) {
+		snprintf(ver, sizeof(ver), "⚠️ Загрузчик остался прежним: %s. Попробуй ещё раз", now);
+	} else {
+		snprintf(ver, sizeof(ver), "\n%s%s%s", was, was[0] ? " → " : "", now[0] ? now : want);
+	}
+	if (!app[0]) {
+		led_set(same ? LED_ERROR : LED_OK);
+		snprintf(out, len, "%s%s\n\n📦 Узел ждёт прошивку в OTA: выбери его и залей.",
+			 same ? "" : "✅ Загрузчик обновлён, теперь нужна прошивка", ver);
+		op_result(!same, out);
+		return !same;
+	}
+	const int k = lib_find(app);
+
+	err = k < 0 ? "Файл пропал из памяти" : lib_load(k);
+	bool ok = !err;
+
+	if (err) {
+		snprintf(out, len, "❌ %s. Узел ждёт прошивку в OTA: нажми «Поиск устройств» и повтори.", err);
+	} else {
+		step(queue, "📦 Шаг 2 из 2: прошивка");
+		ok = flash_app(i, cb, out, len);
+		strlcpy(s_prefix, queue, sizeof(s_prefix));
+	}
+	led_set(ok && !same ? LED_OK : LED_ERROR);
+	snprintf(res, sizeof(res), "%s%s\n\n%s", same ? "" : ok ? "✅ Загрузчик и прошивка обновлены"
+		 : "⚠️ Загрузчик обновлён, а прошивка нет", ver, out);
+	utf8_clean_text(res);
+	snprintf(out, len, "%s", res);
+	op_result(ok && !same, out);
+	return ok && !same;
+}
+
+bool node_flash(int i, node_progress_fn cb, char *out, size_t len)
+{
+	const fw_info_t *fw = fw_store_get();
+
+	return fw && fw->kind == FW_NRF_BOOT ? flash_boot(i, cb, out, len) : flash_app(i, cb, out, len);
 }
 
 bool node_leave(int i, node_progress_fn cb, char *out, size_t len)

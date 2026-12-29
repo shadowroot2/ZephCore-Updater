@@ -30,7 +30,7 @@ bool node_usable(const target_t *t) { return t->ble.dfu || (t->comp && t->board[
 static bool shift; /* как на плате: ключ - MAC загрузчика, на единицу больше */
 void node_mac(const target_t *t, uint8_t out[6]) { memcpy(out, t->ble.addr, 6); out[0] += shift && !t->ble.dfu; }
 bool node_alias(const uint8_t m[6], char *o, size_t n) { (void)m; if (alias) snprintf(o, n, "Балкон"); return alias; }
-bool node_fits_name(const target_t *t, const char *f) { return t->board[0] ? fw_name_fits_board(f, t->board) : fw_name_fits_dfu(f, t->ble.name); }
+bool node_fits_name(const target_t *t, const char *f) { const char *b = fw_boot_dfu(f); return b ? fw_boot_fits(b, t->board, t->ble.name) : t->board[0] ? fw_name_fits_board(f, t->board) : fw_name_fits_dfu(f, t->ble.name); }
 void node_describe(const target_t *t, char *n, size_t nl, char *i, size_t il)
 { snprintf(n, nl, "Узел %d", t->ble.addr[0]); snprintf(i, il, "%s", t->ble.name); }
 static bool batt;
@@ -292,6 +292,26 @@ int main(void)
 	FILE *f = fopen(JRN_PATH, "wb"); fputs("мусор вместо журнала", f); fclose(f);
 	jrn_load(); assert(jrn_count() == 0);
 	unlink(JRN_PATH);
+	/* Загрузчик: сам не предлагается, выбору прошивки не мешает, а прошивку после него считаем стёртой. */
+	{
+		const char *B = "thinknode_m6_bootloader-0.9.2-OTAFIX2.3-BP1.4_s140_6.1.1.zip", *A = "thinknode_m6-repeater-OTA-1.zip";
+
+		reset(), tz = 0, shift = false, ndev = 1;
+		node(0, "TNM6_DFU", true);
+		L(B, 10, false);
+		assert(batch_src_ok(0, 0) && batch_default(0) == BATCH_NONE);
+		L(A, 20, false);
+		assert(batch_default(0) == 1);
+		jrn_add(dev[0].ble.addr, 1, "M6", A, NULL);
+		assert(batch_has(0, 1) && !jrn_erased(&dev[0]));
+		jrn_add(dev[0].ble.addr, 1, "M6", B, NULL);
+		assert(!batch_has(0, 1) && jrn_erased(&dev[0]) && !strcmp(jrn_node(&dev[0])->file, A));
+		assert(!jrn_is_last(0) && jrn_is_last(1) && batch_default(0) == 1);
+		jrn_add(dev[0].ble.addr, 1, "M6", A, NULL);
+		assert(batch_has(0, 1) && !jrn_erased(&dev[0]));
+		node(0, "TNM3_DFU", true);
+		assert(!batch_src_ok(0, 0));
+	}
 	puts("очередь и журнал: все проверки прошли");
 	return 0;
 }

@@ -149,6 +149,15 @@ int main(int argc, char **argv)
 		}
 		u.tick -= 150;
 	}
+	{ /* загрузчик: красный пункт */
+		static ui_item_t w[] = { { "⚠️ ThinkNode M6 · загрузчик 0.9.2", 0, true }, { "ThinkNode M6 · репитер", UI_DOT_GREEN, false },
+			{ "⚠️ XIAO nRF52840 · загрузчик", 0, true } }, y[] = { { "Нет", 0, false }, { "Да, я уверен", 0, true } };
+
+		m = (ui_menu_t){ .title = "ПАМЯТЬ", .items = w, .n = 3 };
+		shot("72-boot", &u);
+		m = (ui_menu_t){ .title = "ТОЧНО?", .items = y, .n = 2, .sel = 1, .note = "⚠️ Не отключай узел: может не включиться" };
+		shot("73-boot-sure", &u);
+	}
 	m = (ui_menu_t){ .title = "ТОЧНО?", .items = yn, .n = 2, .sel = 1, .note = "XIAO nRF52840 · репитер\nв Репитер балкон на крыше дома" };
 	shot("44-confirm", &u);
 	m.n = 1, m.sel = 0;

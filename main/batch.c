@@ -54,7 +54,7 @@ bool batch_has(int node, int src)
 {
 	const jrn_t *j = jrn_node(node_get(node));
 
-	return j && j->ok && strcmp(j->file, batch_src_name(src)) == 0;
+	return j && j->ok && strcmp(j->file, batch_src_name(src)) == 0 && !jrn_erased(node_get(node));
 }
 
 /* Когда появился файл. Копия из релиза в памяти не свежее самого релиза. */
@@ -168,7 +168,7 @@ int batch_default(int node)
 	for (int n = 0; n < src_total(); n++) {
 		int src = src_at(n);
 
-		if (!batch_src_ok(node, src)) {
+		if (!batch_src_ok(node, src) || fw_boot_dfu(batch_src_name(src))) { /* загрузчик выбирает только человек */
 			continue;
 		}
 		if (!role_ok(t, batch_src_name(src))) {
@@ -289,7 +289,7 @@ static void add(char *out, size_t len, const char *fmt, ...)
 
 bool batch_run(node_progress_fn cb, void (*say)(const char *text), char *out, size_t len)
 {
-	static char why[640], notes[480];
+	static char why[1100], notes[480];
 	char name[64], info[128], text[320];
 	int done = 0;
 	bool failed = false;
